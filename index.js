@@ -238,7 +238,28 @@ var ctrl = function(err, p, ctx) {
     process.stdin.resume();
   }
 
+  var quitting = false;
+
+  // Like `catt stop`: close the receiver app on the TV, then exit.
+  var quit = function() {
+    if (quitting) return;
+    var receiver = p.platform && p.platform.receiver;
+    if (!receiver || !p.session) return process.exit();
+    // Save first, as the position is lost once the app has closed.
+    saveProgress();
+    finished = true;
+    quitting = true;
+    // Don't hang if the device never answers.
+    setTimeout(function() { process.exit(); }, 3000);
+    // platform.stop() isn't used: it closes our connection before sending.
+    receiver.stop(p.session.sessionId, function(err) {
+      if (err) debug('could not stop the receiver app: %o', err);
+      process.exit();
+    });
+  };
+
   ctx.once('closed', function() {
+    if (quitting) return process.exit();
     ui.hide();
     console.log(chalk.red('lost connection'));
     process.exit();
@@ -387,7 +408,7 @@ var ctrl = function(err, p, ctx) {
 
   var nextInPlaylist = function() {
     if (ctx.mode !== 'launch' || loading) return;
-    if (!playlist.length) return process.exit();
+    if (!playlist.length) return quit();
     loading = true;
     var file = playlist.shift();
     if (ctx.options.loop)
@@ -631,9 +652,7 @@ var ctrl = function(err, p, ctx) {
     },
 
     // quit
-    q: function() {
-      process.exit();
-    },
+    q: quit,
 
     // Rewind, one "seekCount" per press
     left: function() {

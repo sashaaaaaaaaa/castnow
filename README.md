@@ -136,7 +136,7 @@ click   // on the progress bar: seek there (drag to scrub, release to seek)
 wheel   // seek 10 seconds (up forward, down back)
 n       // next item in the playlist (only supported in launch-mode)
 s       // stop playback
-q       // quit
+q       // quit and close the receiver app on the TV
 
 ```
 
