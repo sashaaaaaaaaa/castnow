@@ -126,7 +126,8 @@ up      // volume up
 down    // volume down
 left    // seek backward (keep pressed / multiple press for faster seek)
 right   // seek forward (keep pressed / multiple press for faster seek)
-n / p   // next / previous file; each gets its own tracks, subtitles and resume position
+n / >   // next file in the playlist (own tracks, subtitles and resume position)
+p / <   // previous file in the playlist
 c       // next subtitle track, including off (MKV files)
 a       // next audio track (MKV files, needs ffmpeg and ffprobe)
 g       // subtitles 0.5 seconds earlier
@@ -134,9 +135,8 @@ h       // subtitles 0.5 seconds later
 r       // reset subtitle timing
 click   // on the progress bar: seek there (drag to scrub, release to seek)
 wheel   // seek 10 seconds (up forward, down back)
-n       // next item in the playlist (only supported in launch-mode)
 s       // stop playback
-q       // quit and close the receiver app on the TV
+q       // quit the whole playlist and close the receiver app on the TV
 
 ```
 

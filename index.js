@@ -160,10 +160,10 @@ if (opts.help) {
     'r                        Reset subtitle timing',
     'mouse click/drag         Click or drag on the progress bar to seek',
     'mouse wheel              Seek 10 seconds',
-    'p                        Previous in playlist',
-    'n                        Next in playlist',
+    'n / >                    Next in playlist',
+    'p / <                    Previous in playlist',
     's                        Stop playback',
-    'quit                     Quit',
+    'q                        Quit playlist and close the receiver app',
     ''
   ].join('\n'));
 }
@@ -240,9 +240,12 @@ var ctrl = function(err, p, ctx) {
 
   var quitting = false;
 
-  // Like `catt stop`: close the receiver app on the TV, then exit.
+  // Leave the whole queue: drop remaining items, close the receiver app, then exit.
   var quit = function() {
     if (quitting) return;
+    // Abandon anything still queued so a late FINISHED event cannot advance.
+    playlist.length = 0;
+    if (playlist_history) playlist_history.length = 0;
     var receiver = p.platform && p.platform.receiver;
     if (!receiver || !p.session) return process.exit();
     // Save first, as the position is lost once the app has closed.
@@ -628,13 +631,17 @@ var ctrl = function(err, p, ctx) {
       });
     },
 
-    // next item in playlist
+    // next / previous item in playlist
     n: function() {
       nextInPlaylist();
     },
-
-    // previous item in playlist
+    '>': function() {
+      nextInPlaylist();
+    },
     p: function() {
+      previousInPlaylist();
+    },
+    '<': function() {
       previousInPlaylist();
     },
 
@@ -651,7 +658,7 @@ var ctrl = function(err, p, ctx) {
       p.stop();
     },
 
-    // quit
+    // quit the whole queue and close the receiver app
     q: quit,
 
     // Rewind, one "seekCount" per press
