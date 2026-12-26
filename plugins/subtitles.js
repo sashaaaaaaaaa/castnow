@@ -143,8 +143,22 @@ var prepare = function(options, item, external, embedded, cb) {
         subtype: 'SUBTITLES'
       };
     });
-    // A subtitle file starts switched on; embedded tracks wait for the user.
-    item.activeTrackIds = active ? [1] : [];
+    // External file or an explicit request starts on track 1. Embedded-only
+    // playlists turn on the MKV default track (or the first one if none is flagged).
+    if (active) {
+      item.activeTrackIds = [1];
+    } else if (found.length) {
+      var defaultId = 1;
+      for (var i = 0; i < found.length; i++) {
+        if (found[i].isDefault) {
+          defaultId = i + 1;
+          break;
+        }
+      }
+      item.activeTrackIds = [defaultId];
+    } else {
+      item.activeTrackIds = [];
+    }
     cb();
   };
 

@@ -408,11 +408,20 @@ var ctrl = function(err, p, ctx) {
 
   var loading = false; // an item is being prepared or loaded
   var generation = 0;  // counts items, so late audio switches are dropped
+  // Extra next/prev presses while a load is in flight are queued so keys feel responsive.
+  var pendingDelta = 0;
+  // Set while the user is skipping so a stop-triggered IDLE is not treated as natural end.
+  var userSkipping = false;
 
   var nextInPlaylist = function() {
-    if (ctx.mode !== 'launch' || loading) return;
+    if (ctx.mode !== 'launch') return;
+    if (loading) {
+      pendingDelta++;
+      return;
+    }
     if (!playlist.length) return quit();
     loading = true;
+    userSkipping = true;
     var file = playlist.shift();
     if (ctx.options.loop)
       playlist.push(file);
@@ -423,6 +432,18 @@ var ctrl = function(err, p, ctx) {
     awaitingSeek = true;
     p.removeListener('playing', initialSeek);
     debug('loading next in playlist: %o', file);
+
+    var doneLoading = function() {
+      loading = false;
+      userSkipping = false;
+      if (pendingDelta > 0) {
+        pendingDelta--;
+        nextInPlaylist();
+      } else if (pendingDelta < 0) {
+        pendingDelta++;
+        previousInPlaylist();
+      }
+    };
 
     ctx.options.prepareItem(file, function(session) {
       p.stop(function() {
@@ -441,17 +462,23 @@ var ctrl = function(err, p, ctx) {
         lastSubtitleId = subtitleId || 1;
         mediaInfo = {};
         p.load(xtend(item, { autoplay: true, startTime: session.resumeAt }), function(err) {
-          loading = false;
-          if (err) return debug('could not load %s: %o', item.path, err);
-          finished = false;
-          awaitingSeek = false;
+          if (err) debug('could not load %s: %o', item.path, err);
+          else {
+            finished = false;
+            awaitingSeek = false;
+          }
+          doneLoading();
         });
       });
     });
   };
 
   var previousInPlaylist = function() {
-    if (loading) return;
+    if (ctx.mode !== 'launch') return;
+    if (loading) {
+      pendingDelta--;
+      return;
+    }
     if (ctx.options.loop) {
       playlist.unshift(playlist.pop());
       playlist.unshift(playlist.pop());
@@ -470,6 +497,8 @@ var ctrl = function(err, p, ctx) {
     if (status.playerState !== 'IDLE') return;
     if (status.idleReason !== 'FINISHED') return;
     if (memo && memo.playerState === 'IDLE') return;
+    // Manual n/p stop the current item; ignore that IDLE so we don't double-advance.
+    if (userSkipping || loading) return status;
     finished = true;
     awaitingSeek = false;
     if (resumeKey) playbackHistory.remove(resumeKey);

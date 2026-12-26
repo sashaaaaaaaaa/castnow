@@ -109,7 +109,12 @@ exports.prepare = function(options, item, cb) {
       var track = info.subtitles[i];
       mkv.extractSubtitle(file, track.index, function(err, vtt) {
         if (err) debug('could not extract subtitle %s: %o', track.index, err);
-        else found.push({ name: track.name, language: track.language, data: vtt });
+        else found.push({
+          name: track.name,
+          language: track.language,
+          data: vtt,
+          isDefault: !!track.isDefault
+        });
         extract(i + 1);
       });
     };
