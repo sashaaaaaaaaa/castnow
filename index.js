@@ -18,6 +18,46 @@ var shownLabels = [];
     return original.apply(ui, arguments);
   };
 });
+// playerui redraws over its previous frame, so anything else printed while it is
+// showing would leave a frozen copy behind. Remove the frame, print, redraw.
+var uiDrawn = false;
+var uiBusy = false;
+var uiHidden = false;
+var uiShow = ui.show;
+var uiRender = ui.render;
+var uiHide = ui.hide;
+ui.render = function() {
+  uiBusy = true;
+  var result = uiRender.apply(ui, arguments);
+  uiBusy = false;
+  if (!uiHidden && shownLabels.length) uiDrawn = true;
+  return result;
+};
+ui.hide = function() {
+  uiBusy = true;
+  uiHide.apply(ui, arguments);
+  uiBusy = false;
+  uiHidden = true;
+  uiDrawn = false;
+};
+ui.show = function() {
+  uiHidden = false;
+  return uiShow.apply(ui, arguments);
+};
+[process.stdout, process.stderr].forEach(function(stream) {
+  if (!stream.isTTY) return;
+  var write = stream.write;
+  stream.write = function(data) {
+    // Escape sequences such as mouse setup don't move the cursor.
+    if (uiBusy || !uiDrawn || /^\x1b\[(\?|6n)/.test(data)) return write.apply(stream, arguments);
+    ui.hide();
+    uiBusy = true;
+    var result = write.apply(stream, arguments);
+    uiBusy = false;
+    ui.show();
+    return result;
+  };
+});
 var uiHeight = function() {
   // Shown labels, plus one row of padding above and below.
   return shownLabels.filter(function(name) { return setLabels[name]; }).length + 2;
