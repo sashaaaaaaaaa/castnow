@@ -1,4 +1,4 @@
-var readTorrent = require('read-torrent');
+var readTorrent = require('../utils/read-torrent');
 var peerflix = require('peerflix');
 var internalIp = require('internal-ip');
 var grabOpts = require('../utils/grab-opts');
