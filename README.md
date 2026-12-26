@@ -73,7 +73,11 @@ contains subtitles.
 
 * `--subtitle-color #FFFFFFFF` Foreground RGBA color of the subtitle font.
 
+* `--subtitle-offset 1.5` Shift subtitle cues in seconds. Positive values delay subtitles; negative values show them earlier. The default is `0`. Live adjustments are available with `g` (0.5 seconds earlier), `h` (0.5 seconds later), and `r` (reset).
+
 * `--myip 192.168.1.8` Your main IP address \(useful if you have multiple network adapters)
+
+* The terminal player display shows elapsed playback time and remaining time (when the media duration is available).
 
 * `--quiet` Hide the player timeline.
 
@@ -83,7 +87,9 @@ contains subtitles.
 
 * `--type <type>` Explicity set the mime-type of the first item in the playlist (e.g. 'video/mp4').
 
-* `--seek <hh:mm:ss>` Seek to the specified time on start using the format hh:mm:ss or mm:ss.
+* `--seek <hh:mm:ss>` Seek to the specified time on start using the format hh:mm:ss or mm:ss. An explicit `--seek` takes precedence over automatic resume.
+
+* Playback position is automatically saved for single-item launches in `~/.castnow-history.json` and restored the next time the same local file or URL is played. Positions within the final 30 seconds are treated as completed and cleared.
 
 * `--bypass-srt-encoding` Disable automatic UTF-8 encoding of SRT subtitles.
 
@@ -120,6 +126,14 @@ up      // volume up
 down    // volume down
 left    // seek backward (keep pressed / multiple press for faster seek)
 right   // seek forward (keep pressed / multiple press for faster seek)
+n / p   // next / previous file; each gets its own tracks, subtitles and resume position
+c       // next subtitle track, including off (MKV files)
+a       // next audio track (MKV files, needs ffmpeg and ffprobe)
+g       // subtitles 0.5 seconds earlier
+h       // subtitles 0.5 seconds later
+r       // reset subtitle timing
+click   // on the progress bar: seek there (drag to scrub, release to seek)
+wheel   // seek 10 seconds (up forward, down back)
 n       // next item in the playlist (only supported in launch-mode)
 s       // stop playback
 q       // quit
@@ -204,3 +218,7 @@ Some problems have already been addressed in our wiki https://github.com/xat/cas
 Copyright (c) 2015 Simon Kusterer
 
 Licensed under the MIT license.
+
+### playlists
+
+Pass several files or a folder. Folders include `.mp3`, `.mp4`, `.flac` and `.mkv` files in natural order. Each file picks up an `.srt` or `.vtt` file with the same name. `--subtitles` applies only to the first file.

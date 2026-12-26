@@ -6,10 +6,28 @@ var player = require('chromecast-player')();
 var chalk = require('chalk');
 var keypress = require('keypress');
 var ui = require('playerui')();
+
+// playerui doesn't report its height, so keep track of which labels it draws.
+var setLabels = {};
+var shownLabels = [];
+['setLabel', 'showLabels'].forEach(function(method) {
+  var original = ui[method];
+  ui[method] = function(name) {
+    if (method === 'setLabel') setLabels[name] = true;
+    else shownLabels = Array.prototype.slice.call(arguments);
+    return original.apply(ui, arguments);
+  };
+});
+var uiHeight = function() {
+  // Shown labels, plus one row of padding above and below.
+  return shownLabels.filter(function(name) { return setLabels[name]; }).length + 2;
+};
 var circulate = require('array-loop');
 var xtend = require('xtend');
 var shuffle = require('array-shuffle');
 var unformatTime = require('./utils/unformat-time');
+var playbackHistory = require('./utils/playback-history');
+var mouseSeek = require('./utils/mouse-seek');
 var debug = require('debug')('castnow');
 var debouncedSeeker = require('debounced-seeker');
 var mime = require('mime');
@@ -21,7 +39,8 @@ var xspf = require('./plugins/xspf');
 var localfile = require('./plugins/localfile');
 var torrent = require('./plugins/torrent');
 var transcode = require('./plugins/transcode');
-var subtitles = require('./plugins/subtitles');
+var resume = require('./plugins/resume');
+var queue = require('./plugins/queue');
 var stdin = require('./plugins/stdin');
 
 var home = process.env[(process.platform == 'win32') ? 'USERPROFILE' : 'HOME'];
@@ -32,9 +51,15 @@ try {
 
 var optConfig = {
   boolean: "tomp4 quiet bypass-srt-encoding loop shuffle recursive exit help".split(/\s+/),
-  string: "device address subtitles subtitle-scale subtitle-color subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port command".split(/\s+/)
+  string: "device address subtitles subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port command".split(/\s+/)
 }
 var args = rcOpts.concat(process.argv.slice(2));
+// minimist reads a negative value as a separate flag, so join it to its option.
+for (var i = 0; i < args.length - 1; i++) {
+  if (args[i] === '--subtitle-offset' && /^-\.?\d/.test(args[i + 1])) {
+    args.splice(i, 2, args[i] + '=' + args[i + 1]);
+  }
+}
 var opts = require('minimist')(args, optConfig);
 
 // Eliminate duplicate option values, prefering the final option value.
@@ -52,9 +77,10 @@ if (opts.help) {
     '--tomp4                  Convert file to mp4 during playback',
     '--device <name>          The name of the Chromecast device that should be used',
     '--address <ip>           The IP address or hostname of your Chromecast device',
-    '--subtitles <path/url>   Path or URL to an SRT or VTT file',
+    '--subtitles <path/url>   Path or URL to an SRT or VTT file (first file of a playlist)',
     '--subtitle-scale <scale> Subtitle font scale',
     '--subtitle-color <color> Subtitle font RGBA color',
+    '--subtitle-offset <seconds> Shift subtitle timing (positive = later, negative = earlier)',
     '--subtitle-port <port>   Specify the port to be used for serving subtitles',
     '--myip <ip>              Your local IP address',
     '--quiet                  No output',
@@ -70,6 +96,7 @@ if (opts.help) {
     '--localfile-port <port>  Specify the port to be used for serving a local file',
     '--transcode-port <port>  Specify the port to be used for serving a transcoded file',
     '--torrent-port <port>    Specify the port to be used for serving a torrented file',
+    '--tracks-port <port>     Specify the port to be used for serving switched MKV audio tracks',
     '--stdin-port <port>      Specify the port to be used for serving a file read from stdin',
     '--command <key1>,<key2>  Execute key command(s) (where each <key> is one of the keys listed below)',
     '--exit                   Exit when playback begins or --command completes',
@@ -86,6 +113,13 @@ if (opts.help) {
     'down                     Volume Down',
     'left                     Seek backward',
     'right                    Seek forward',
+    'c                        Next subtitle track (MKV)',
+    'a                        Next audio track (MKV)',
+    'g                        Subtitles 0.5 seconds earlier',
+    'h                        Subtitles 0.5 seconds later',
+    'r                        Reset subtitle timing',
+    'mouse click/drag         Click or drag on the progress bar to seek',
+    'mouse wheel              Seek 10 seconds',
     'p                        Previous in playlist',
     'n                        Next in playlist',
     's                        Stop playback',
@@ -175,12 +209,84 @@ var ctrl = function(err, p, ctx) {
     volume = status;
   });
 
+  // Status updates often omit `media`, so remember it for the current session.
+  var mediaInfo = {};
+  var rememberMedia = function(status) {
+    if (!status) return;
+    if (status.mediaSessionId !== mediaInfo.sessionId) {
+      mediaInfo = { sessionId: status.mediaSessionId };
+    }
+    if (!status.media) return;
+    if (status.media.duration) mediaInfo.duration = Number(status.media.duration);
+    if (status.media.tracks) mediaInfo.tracks = status.media.tracks;
+  };
+  var currentMedia = function() {
+    rememberMedia(p.currentSession);
+    return mediaInfo;
+  };
+  p.on('status', rememberMedia);
+  rememberMedia(p.currentSession);
+
+  // Display elapsed and remaining playback time in the terminal UI.
+  // chromecast-player exposes the current position in milliseconds and the
+  // media duration in seconds.
+  var formatClock = function(seconds) {
+    if (!isFinite(seconds) || seconds < 0) return '--:--';
+    seconds = Math.floor(seconds);
+    var hours = Math.floor(seconds / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    var secs = seconds % 60;
+    var mm = (minutes < 10 ? '0' : '') + minutes;
+    var ss = (secs < 10 ? '0' : '') + secs;
+    return hours ? hours + ':' + mm + ':' + ss : mm + ':' + ss;
+  };
+
+  var mouse = null;
+
+  var updatePlaybackTime = function() {
+    if (!p.getPosition) return;
+    var duration = currentMedia().duration;
+    var position = Number(p.getPosition()) / 1000;
+    var target = mouse ? mouse.getTarget() : null;
+    if (target !== null) {
+      position = target;
+      ui.setProgress(target / duration * 100);
+    }
+    if (!isFinite(position) || position < 0) return;
+
+    var remaining = duration > 0 ? Math.max(0, duration - position) : NaN;
+    var timeLabel = formatClock(position) + ' elapsed  /  -' + formatClock(remaining) + ' remaining';
+    ui.setLabel('time', 'Time', timeLabel);
+    ui.showLabels('state', 'source', 'time', 'track');
+    ui.render();
+  };
+
   if (!ctx.options.disableTimeline) {
     p.on('position', function(pos) {
-      ui.setProgress(pos.percent);
-      ui.render();
+      if (!mouse || mouse.getTarget() === null) ui.setProgress(pos.percent);
+      updatePlaybackTime();
     });
   }
+
+  // Some receivers emit position updates infrequently; refresh the clock
+  // independently so the terminal display remains current while playing.
+  var playbackTimeTimer = setInterval(updatePlaybackTime, 1000);
+  if (playbackTimeTimer.unref) playbackTimeTimer.unref();
+
+  var resumeKey = ctx.options.resumeKey;
+  // Don't save before the initial seek is done, or after playback has finished.
+  var awaitingSeek = !!ctx.options.seek;
+  var finished = false;
+  var saveProgress = function() {
+    if (!resumeKey || ctx.mode !== 'launch') return;
+    if (ctx.options.disableSeek || awaitingSeek || finished) return;
+    var position = p.getPosition ? p.getPosition() / 1000 : 0;
+    var duration = currentMedia().duration;
+    if (position > 0) playbackHistory.save(resumeKey, position, duration);
+  };
+  var progressTimer = setInterval(saveProgress, 10000);
+  if (progressTimer.unref) progressTimer.unref();
+  process.once('exit', saveProgress);
 
   var seekImmediate = function(offset) {
     if (ctx.options.disableSeek || offset === 0) return;
@@ -201,6 +307,7 @@ var ctrl = function(err, p, ctx) {
 
   var updateTitle = function() {
     p.getStatus(function(err, status) {
+      rememberMedia(status);
       if (!status || !status.media ||
           !status.media.metadata ||
           !status.media.metadata.title) return;
@@ -219,12 +326,14 @@ var ctrl = function(err, p, ctx) {
   };
 
   var initialSeek = function() {
-    var seconds = unformatTime(ctx.options.seek);
+    var seconds = ctx.options.resumePosition || unformatTime(ctx.options.seek);
     debug('seeking to %s', seconds);
-    p.seek(seconds);
+    p.seek(seconds, function(err) {
+      if (!err) awaitingSeek = false;
+    });
   };
 
-  p.on('playing', updateTitle);
+  p.on('playing', function() { updateTitle(); updatePlaybackTime(); });
 
   if (!ctx.options.disableSeek && ctx.options.seek) {
     p.once('playing', initialSeek);
@@ -232,22 +341,52 @@ var ctrl = function(err, p, ctx) {
 
   updateTitle();
 
+  var loading = false; // an item is being prepared or loaded
+  var generation = 0;  // counts items, so late audio switches are dropped
+
   var nextInPlaylist = function() {
-    if (ctx.mode !== 'launch') return;
+    if (ctx.mode !== 'launch' || loading) return;
     if (!playlist.length) return process.exit();
-    p.stop(function() {
-      ui.showLabels('state');
-      debug('loading next in playlist: %o', playlist[0]);
-      p.load(playlist[0], noop);
-      var file = playlist.shift();
-      if (ctx.options.loop)
-        playlist.push(file);
-      else
-        playlist_history.push(file);
+    loading = true;
+    var file = playlist.shift();
+    if (ctx.options.loop)
+      playlist.push(file);
+    else
+      playlist_history.push(file);
+
+    saveProgress();
+    awaitingSeek = true;
+    p.removeListener('playing', initialSeek);
+    debug('loading next in playlist: %o', file);
+
+    ctx.options.prepareItem(file, function(session) {
+      p.stop(function() {
+        ui.showLabels('state');
+        generation++;
+        switching = false;
+        if (ctx.options.audioSwitcher) ctx.options.audioSwitcher.dispose();
+        var item = session.load;
+        ctx.options.path = item.path;
+        ctx.options.type = item.type;
+        ctx.options.media = item.media;
+        ctx.options.audioSwitcher = session.audioSwitcher;
+        ctx.options.seek = undefined;
+        resumeKey = session.resumeKey;
+        subtitleId = item.activeTrackIds[0] || 0;
+        lastSubtitleId = subtitleId || 1;
+        mediaInfo = {};
+        p.load(xtend(item, { autoplay: true, startTime: session.resumeAt }), function(err) {
+          loading = false;
+          if (err) return debug('could not load %s: %o', item.path, err);
+          finished = false;
+          awaitingSeek = false;
+        });
+      });
     });
   };
 
   var previousInPlaylist = function() {
+    if (loading) return;
     if (ctx.options.loop) {
       playlist.unshift(playlist.pop());
       playlist.unshift(playlist.pop());
@@ -262,12 +401,95 @@ var ctrl = function(err, p, ctx) {
 
   p.on('status', last(function(status, memo) {
     if (opts.exit && status.playerState == 'PLAYING') process.exit();
+    if (status.playerState === 'PLAYING') finished = false;
     if (status.playerState !== 'IDLE') return;
     if (status.idleReason !== 'FINISHED') return;
     if (memo && memo.playerState === 'IDLE') return;
+    finished = true;
+    awaitingSeek = false;
+    if (resumeKey) playbackHistory.remove(resumeKey);
     nextInPlaylist();
     return status;
   }));
+
+  var subtitleId = (ctx.options.activeTrackIds || [])[0] || 0; // 0 is off
+  var lastSubtitleId = subtitleId || 1;
+
+  var showSubtitle = function(id, cb) {
+    subtitleId = id;
+    if (id) lastSubtitleId = id;
+    p.sessionRequest({ type: 'EDIT_TRACKS_INFO', activeTrackIds: id ? [id] : [] }, cb);
+  };
+
+  var announce = function(name, value) {
+    debug('%s: %s', name, value);
+    ui.setLabel('track', name, value);
+    ui.showLabels('state', 'source', 'time', 'track');
+    ui.render();
+  };
+
+  var cycleSubtitles = function() {
+    var available = currentMedia().tracks;
+    if (!available) return;
+    var id = (subtitleId + 1) % (available.length + 1);
+    showSubtitle(id);
+    announce('Subtitles', id ? id + '/' + available.length + ' ' + available[id - 1].name : 'off');
+  };
+
+  var switching = false;
+  var cycleAudio = function() {
+    var audio = ctx.options.audioSwitcher;
+    if (!audio || switching) return;
+    switching = true;
+    var number = (audio.current() + 1) % audio.tracks.length;
+    var label = (number + 1) + '/' + audio.tracks.length + ' ' + audio.tracks[number].name;
+    announce('Audio', 'preparing ' + label + '...');
+    var original = { path: ctx.options.path, type: ctx.options.type };
+    var started = generation;
+    audio.select(number, original, function(err, item) {
+      if (started !== generation || loading) return;
+      if (err) {
+        switching = false;
+        debug('could not switch audio: %o', err);
+        return announce('Audio', 'could not switch to ' + label);
+      }
+      var position = p.getPosition() / 1000 || 0;
+      var media = xtend(ctx.options.media);
+      delete media.duration;
+      awaitingSeek = true; // don't save the position while reloading
+      p.load({
+        path: item.path,
+        type: item.type,
+        media: media,
+        autoplay: true,
+        startTime: position,
+        activeTrackIds: subtitleId ? [subtitleId] : []
+      }, function(loadErr) {
+        switching = false;
+        if (loadErr) return announce('Audio', 'could not load ' + label);
+        awaitingSeek = false;
+        announce('Audio', label);
+      });
+    });
+  };
+
+  var adjustSubtitles = function(delta) {
+    if (!ctx.options.adjustSubtitleOffset) return;
+    var offset = ctx.options.adjustSubtitleOffset(delta);
+    // Chromecast does not expose a dedicated in-place track URL update. Toggling
+    // the text track forces the receiver to request the updated, no-cache VTT.
+    if (!currentMedia().tracks) return;
+    if (!subtitleId) return;
+    var id = subtitleId;
+    p.sessionRequest({ type: 'EDIT_TRACKS_INFO', activeTrackIds: [] }, function(err) {
+      if (err) return debug('could not refresh subtitle track: %o', err);
+      setTimeout(function() {
+        // Unless the user has picked another track meanwhile.
+        if (subtitleId === id) showSubtitle(id);
+      }, 150);
+    });
+    debug('subtitle offset: %s seconds', offset);
+  };
 
   var keyMappings = {
 
@@ -298,13 +520,13 @@ var ctrl = function(err, p, ctx) {
     },
 
     t: function() {
-      if (!p.currentSession.media.tracks) { return }
-      var sessionRequestBody = {
-        type: 'EDIT_TRACKS_INFO'
-      }
-      sessionRequestBody.activeTrackIds = p.currentSession.activeTrackIds ? [] : [1];
-      p.sessionRequest(sessionRequestBody);
+      if (!currentMedia().tracks) return;
+      showSubtitle(subtitleId ? 0 : lastSubtitleId);
     },
+
+    // next subtitle / audio track
+    c: cycleSubtitles,
+    a: cycleAudio,
 
     // volume up
     up: function() {
@@ -354,6 +576,14 @@ var ctrl = function(err, p, ctx) {
       previousInPlaylist();
     },
 
+    // Subtitle timing: positive offset delays subtitles, negative advances them.
+    g: function() { adjustSubtitles(-0.5); },
+    h: function() { adjustSubtitles(0.5); },
+    r: function() {
+      if (!ctx.options.adjustSubtitleOffset) return;
+      adjustSubtitles(-(ctx.options.getSubtitleOffset ? ctx.options.getSubtitleOffset() : 0));
+    },
+
     // stop playback
     s: function() {
       p.stop();
@@ -375,11 +605,40 @@ var ctrl = function(err, p, ctx) {
     }
   };
 
+  if (is_keyboard_interactive && process.stdout.isTTY && !ctx.options.disableSeek &&
+      !ctx.options.disableTimeline && !opts.quiet && !opts.exit && !process.env.DEBUG) {
+    mouse = mouseSeek({
+      getDuration: function() { return currentMedia().duration; },
+      getPosition: function() { return p.getPosition() / 1000; },
+      getColumns: function() { return process.stdout.columns; },
+      getHeight: uiHeight,
+      write: function(data) { process.stdout.write(data); },
+      seek: function(seconds, done) {
+        debug('seeking to %s', seconds);
+        p.seek(seconds, done);
+      },
+      preview: function(seconds) {
+        var duration = currentMedia().duration;
+        var shown = seconds === null ? p.getPosition() / 1000 : seconds;
+        ui.setProgress(shown / duration * 100);
+        updatePlaybackTime();
+      }
+    });
+    process.stdout.write(mouseSeek.ENABLE);
+    process.stdin.on('data', mouse.input);
+    // Give the terminal its mouse back however we exit.
+    process.once('exit', function() { process.stdout.write(mouseSeek.DISABLE); });
+    process.once('SIGTERM', function() { process.exit(); });
+    process.once('SIGHUP', function() { process.exit(); });
+  }
+
   if (is_keyboard_interactive) {
     process.stdin.on('keypress', function(ch, key) {
-      if (key && key.name && keyMappings[key.name]) {
-        debug('key pressed: %s', key.name);
-        keyMappings[key.name]();
+      // keypress provides no `key` for punctuation, only the character.
+      var name = (key && key.name) || ch;
+      if (name && keyMappings.hasOwnProperty(name)) {
+        debug('key pressed: %s', name);
+        keyMappings[name]();
       }
       if (key && key.ctrl && key.name == 'c') {
         process.exit();
@@ -436,11 +695,11 @@ player.use(function(ctx, next) {
 
 player.use(stdin);
 player.use(directories);
+player.use(resume);
 player.use(torrent);
 player.use(xspf);
 player.use(localfile);
 player.use(transcode);
-player.use(subtitles);
 
 player.use(function(ctx, next) {
   if (ctx.mode !== 'launch') return next();
@@ -472,6 +731,8 @@ player.use(function(ctx, next) {
     ctx.options.playlist_history = [file];
   next();
 });
+
+player.use(queue);
 
 if (!opts.playlist) {
   debug('attaching...');

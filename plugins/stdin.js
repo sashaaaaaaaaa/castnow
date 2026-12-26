@@ -18,6 +18,7 @@ var stdin = function(ctx, next) {
         path: 'http://' + ip + ':' + port,
         type: 'video/mp4'
     };
+    ctx.options.isStdin = true;
 
     http.createServer(function(req, res){
         process.stdin.pipe(res);

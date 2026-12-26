@@ -8,12 +8,13 @@ var debug = require('debug')('castnow:directories');
 var acceptedExtensions = {
   '.mp3': true,
   '.mp4': true,
+  '.mkv': true,
   '.flac': true
 };
 
 function filter(filePath, dir) {
   if (dir) return true;
-  return acceptedExtensions[extname(filePath)];
+  return acceptedExtensions[extname(filePath).toLowerCase()];
 }
 
 var isDir = function(item) {
@@ -29,9 +30,16 @@ var flattenFiles = function(playlist, recursive) {
     if (isDir(item)) {
       debug('directory found: %s', item.path);
       var opts = { recursive: recursive, filter: filter };
+      var files = [];
       diveSync(item.path, opts, function(err, file) {
         if (err) throw err;
         debug('added file %s', file);
+        files.push(file);
+      });
+      // Natural order, so that ep2 comes before ep10.
+      files.sort(function(a, b) {
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      }).forEach(function(file) {
         items.push({ path: file });
       });
       return;

@@ -21,35 +21,51 @@ var srtToVtt = function(options, cb) {
   });
 };
 
-var findSubtitles = function(options) {
-  if (!options.playlist[0].media || !options.playlist[0].media.metadata || !options.playlist[0].media.metadata.filePath) return;
-  var videoPath = options.playlist[0].media.metadata.filePath;
-  var videoBaseName = path.basename(videoPath, path.extname(videoPath));
-  var mediaFolder = path.dirname(videoPath);
-  var srtPath = path.join(mediaFolder, videoBaseName + '.srt');
-
-  if (fs.existsSync(srtPath)) {
-    debug('subtitles found in %s', srtPath);
-    return srtPath;
-  }
-
-  return;
-}
+var findSubtitles = function(videoPath) {
+  var base = path.join(path.dirname(videoPath), path.basename(videoPath, path.extname(videoPath)));
+  var found = [base + '.srt', base + '.vtt'].filter(function(file) { return fs.existsSync(file); })[0];
+  if (found) debug('subtitles found in %s', found);
+  return found;
+};
 
 var isSrt = function(path) {
   return path.substr(-4).toLowerCase() === '.srt';
 };
 
-var attachSubtitles = function(ctx) {
-  if (!ctx.options.playlist[0].media) {
-    ctx.options.playlist[0].media = {};
-  }
-  ctx.options.playlist[0].media.textTrackStyle = {
+// Shift WebVTT cue timestamps while leaving headers and cue identifiers intact.
+var applyOffset = function(vtt, offset) {
+  if (!offset) return vtt;
+  var shift = Math.round(offset * 1000);
+  var shiftStamp = function(stamp) {
+    var parts = stamp.split(':');
+    var hours = parts.length === 3 ? parseInt(parts[0], 10) : 0;
+    var minutes = parseInt(parts[parts.length - 2], 10);
+    var secondsParts = parts[parts.length - 1].split('.');
+    var millis = ((hours * 3600 + minutes * 60 + parseInt(secondsParts[0], 10)) * 1000) + parseInt(secondsParts[1], 10) + shift;
+    millis = Math.max(0, millis);
+    var h = Math.floor(millis / 3600000);
+    var m = Math.floor((millis % 3600000) / 60000);
+    var sec = Math.floor((millis % 60000) / 1000);
+    var ms = millis % 1000;
+    var pad = function(n, width) { var value = String(n); while (value.length < width) value = '0' + value; return value; };
+    if (parts.length === 2 && (h > 0 || m >= 60)) {
+      return pad(h, 2) + ':' + pad(m % 60, 2) + ':' + pad(sec, 2) + '.' + pad(ms, 3);
+    }
+    return (parts.length === 3 ? pad(h, 2) + ':' : '') + pad(m + (parts.length === 2 ? h * 60 : 0), 2) + ':' + pad(sec, 2) + '.' + pad(ms, 3);
+  };
+  // Only timing lines are changed, so timestamps in subtitle text stay as written.
+  return vtt.replace(/^[ \t]*(?:\d+:)?\d{2}:\d{2}\.\d{3}[ \t]+-->.*$/gm, function(line) {
+    return line.replace(/(\d{2,}:\d{2}:\d{2}\.\d{3}|\d{2}:\d{2}\.\d{3})/g, shiftStamp);
+  });
+};
+
+var textTrackStyle = function(options) {
+  return {
     backgroundColor: '#00000000',
-    foregroundColor: ctx.options['subtitle-color'] || '#FFFF00FF',
+    foregroundColor: options['subtitle-color'] || '#FFFF00FF',
     edgeType: 'OUTLINE',
     edgeColor: '#000000FF',
-    fontScale: ctx.options['subtitle-scale'],
+    fontScale: options['subtitle-scale'],
     fontStyle: 'NORMAL',
     fontFamily: 'Droid Sans',
     fontGenericFamily: 'SANS_SERIF',
@@ -57,60 +73,87 @@ var attachSubtitles = function(ctx) {
     windowRoundedCornerRadius: 10,
     windowType: 'NONE'
   };
-  ctx.options.playlist[0].media.tracks = [{
-    trackId: 1,
-    type: 'TEXT',
-    trackContentId: ctx.options.subtitles,
-    trackContentType: 'text/vtt',
-    name: 'English',
-    language: 'en-US',
-    subtype: 'SUBTITLES'
-  }];
-  ctx.options.playlist[0].activeTrackIds = [1];
 };
 
-/*
-** Handles subtitles, the process is the following:
-**  - Is there a media defined ?
-**  - Is there subtitles in the command line ?
-**  - Is there rightly named subtitles in the the same folder as the video files ?
-**  - Are those subtitles stored locally (.srt) or on a distant server (.vtt) ?
-**  - If they are stored locally we need to convert and serve them via http.
-*/
-var subtitles = function(ctx, next) {
-  if (ctx.mode !== 'launch') return next();
-  if (ctx.options.playlist.length > 1) return next();
+var sources = []; // tracks of the item now playing
+var generation = 0;
+// Keeps addresses unique across runs, so the receiver can't reuse an earlier video's file.
+var run = Date.now().toString(36);
+var offset = 0;
+var address = null;
 
-  if (!ctx.options.subtitles) {
-    var autoFindSubs = findSubtitles(ctx.options);
-    if (autoFindSubs) {
-      ctx.options.subtitles = autoFindSubs
-    } else {
-      return next();
+var serve = function(options) {
+  if (address) return address;
+  var port = options['subtitle-port'] || 4101;
+  var ip = options.myip || internalIp.v4.sync();
+  address = 'http://' + ip + ':' + port;
+
+  http.createServer(function(req, res) {
+    debug('incoming request %s', req.url);
+    var source = sources[Number(req.url.split('/')[2])];
+    if (!source) {
+      res.statusCode = 404;
+      return res.end();
     }
-  }
+    var body = Buffer.from(applyOffset(source.data, offset), 'utf8');
+    res.writeHead(200, {
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0',
+      'Content-Length': body.length,
+      'Content-type': 'text/vtt;charset=utf-8'
+    });
+    res.end(body);
+  }).listen(port);
+  debug('started webserver on address %s using port %s', ip, port);
 
-  var port = ctx.options['subtitle-port'] || 4101;
-  srtToVtt(ctx.options, function(err, data) {
-    if (err) return next();
-    debug('loading subtitles', ctx.options.subtitles);
-    if (err) return next();
-    var ip = ctx.options.myip || internalIp.v4.sync();
-    var addr = 'http://' + ip + ':' + port;
-    http.createServer(function(req, res) {
-      debug('incoming request');
-      res.writeHead(200, {
-        'Access-Control-Allow-Origin': '*',
-        'Content-Length': data.length,
-        'Content-type': 'text/vtt;charset=utf-8'
-      });
-      res.end(data);
-    }).listen(port);
-    debug('started webserver on address %s using port %s', ip, port);
-    ctx.options.subtitles = addr;
-    attachSubtitles(ctx);
-    next();
+  options.adjustSubtitleOffset = function(delta) {
+    offset = Math.round((offset + delta) * 1000) / 1000;
+    debug('subtitle offset changed to %s seconds', offset);
+    return offset;
+  };
+  options.getSubtitleOffset = function() { return offset; };
+  return address;
+};
+
+// Adds text tracks to `item`. `external` is a subtitle file or URL given for it;
+// without one, a file named like the video is used.
+var prepare = function(options, item, external, embedded, cb) {
+  var filePath = item.media && item.media.metadata && item.media.metadata.filePath;
+  var source = external || (filePath && findSubtitles(filePath));
+
+  var attach = function(found, active) {
+    sources = found;
+    generation++;
+    offset = parseFloat(options['subtitle-offset'] || 0);
+    if (!isFinite(offset)) offset = 0;
+    if (!found.length) return cb();
+    var url = serve(options) + '/' + run + '-' + generation + '/';
+    item.media = item.media || {};
+    item.media.textTrackStyle = textTrackStyle(options);
+    item.media.tracks = found.map(function(track, i) {
+      return {
+        trackId: i + 1,
+        type: 'TEXT',
+        trackContentId: url + i,
+        trackContentType: 'text/vtt',
+        name: track.name,
+        language: track.language,
+        subtype: 'SUBTITLES'
+      };
+    });
+    // A subtitle file starts switched on; embedded tracks wait for the user.
+    item.activeTrackIds = active ? [1] : [];
+    cb();
+  };
+
+  if (!source) return attach(embedded, false);
+  srtToVtt({ subtitles: source, 'bypass-srt-encoding': options['bypass-srt-encoding'] }, function(err, data) {
+    if (err) return attach(embedded, false);
+    attach([{ name: 'External', language: 'und', data: String(data) }].concat(embedded), true);
   });
 };
 
-module.exports = subtitles;
+exports.prepare = prepare;
+exports.applyOffset = applyOffset;
