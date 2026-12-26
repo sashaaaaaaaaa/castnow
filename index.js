@@ -290,9 +290,13 @@ var ctrl = function(err, p, ctx) {
     var target = mouse ? mouse.getTarget() : null;
     if (target !== null) {
       position = target;
-      ui.setProgress(target / duration * 100);
     }
     if (!isFinite(position) || position < 0) return;
+
+    // The bar follows the same position as the clock.
+    if (duration > 0 && !ctx.options.disableTimeline) {
+      ui.setProgress(Math.min(100, position / duration * 100));
+    }
 
     var remaining = duration > 0 ? Math.max(0, duration - position) : NaN;
     var timeLabel = formatClock(position) + ' elapsed  /  -' + formatClock(remaining) + ' remaining';
@@ -302,10 +306,7 @@ var ctrl = function(err, p, ctx) {
   };
 
   if (!ctx.options.disableTimeline) {
-    p.on('position', function(pos) {
-      if (!mouse || mouse.getTarget() === null) ui.setProgress(pos.percent);
-      updatePlaybackTime();
-    });
+    p.on('position', updatePlaybackTime);
   }
 
   // Some receivers emit position updates infrequently; refresh the clock
