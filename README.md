@@ -69,6 +69,11 @@ the MDNS scan.
 * `--subtitles <path/URL>` This can be a path or URL to a vtt or srt file that
 contains subtitles.
 
+* `--subtitle-language en,eng` Preferred embedded subtitle languages, in priority
+order (comma-separated). Applies when no explicit/sidecar subtitle is selected.
+If no preferred language matches, castnow falls back to the MKV default subtitle
+track (or the first embedded track).
+
 * `--subtitle-scale 1.5` Scaling factor for the size of the subtitle font. Default is 1.0.
 
 * `--subtitle-color #FFFFFFFF` Foreground RGBA color of the subtitle font.

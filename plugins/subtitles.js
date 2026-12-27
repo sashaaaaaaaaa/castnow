@@ -117,6 +117,22 @@ var serve = function(options) {
   return address;
 };
 
+var preferredSubtitleId = function(found, option) {
+  if (!option) return null;
+  var values = Array.isArray(option) ? option.join(',') : String(option);
+  var wanted = values.split(/[\s,]+/).map(function(s) {
+    return s.trim().toLowerCase();
+  }).filter(Boolean);
+  if (!wanted.length) return null;
+  for (var w = 0; w < wanted.length; w++) {
+    for (var i = 0; i < found.length; i++) {
+      var lang = String(found[i].language || '').trim().toLowerCase();
+      if (lang && lang === wanted[w]) return i + 1;
+    }
+  }
+  return null;
+};
+
 // Adds text tracks to `item`. `external` is a subtitle file or URL given for it;
 // without one, a file named like the video is used.
 var prepare = function(options, item, external, embedded, cb) {
@@ -144,10 +160,11 @@ var prepare = function(options, item, external, embedded, cb) {
       };
     });
     // External file or an explicit request starts on track 1. Embedded-only
-    // playlists turn on the MKV default track (or the first one if none is flagged).
+    // playlists prefer the configured subtitle language, then the MKV default track.
     if (active) {
       item.activeTrackIds = [1];
     } else if (found.length) {
+      var preferred = preferredSubtitleId(found, options['subtitle-language']);
       var defaultId = 1;
       for (var i = 0; i < found.length; i++) {
         if (found[i].isDefault) {
@@ -155,7 +172,7 @@ var prepare = function(options, item, external, embedded, cb) {
           break;
         }
       }
-      item.activeTrackIds = [defaultId];
+      item.activeTrackIds = [preferred || defaultId];
     } else {
       item.activeTrackIds = [];
     }
