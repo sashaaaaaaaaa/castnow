@@ -49,7 +49,10 @@ ui.show = function() {
   var write = stream.write;
   stream.write = function(data) {
     // Escape sequences such as mouse setup don't move the cursor.
-    if (uiBusy || !uiDrawn || /^\x1b\[(\?|6n)/.test(data)) return write.apply(stream, arguments);
+    var chunk = Buffer.isBuffer(data) ? data.toString('utf8') : data;
+    if (uiBusy || !uiDrawn || typeof chunk !== 'string' || /^\x1b\[(\?|6n)/.test(chunk)) {
+      return write.apply(stream, arguments);
+    }
     ui.hide();
     uiBusy = true;
     var result = write.apply(stream, arguments);
@@ -414,7 +417,7 @@ var ctrl = function(err, p, ctx) {
   var userSkipping = false;
 
   var nextInPlaylist = function() {
-    if (ctx.mode !== 'launch') return;
+    if (ctx.mode !== 'launch' || quitting) return;
     if (loading) {
       pendingDelta++;
       return;
@@ -436,6 +439,7 @@ var ctrl = function(err, p, ctx) {
     var doneLoading = function() {
       loading = false;
       userSkipping = false;
+      if (quitting) return;
       if (pendingDelta > 0) {
         pendingDelta--;
         nextInPlaylist();
@@ -446,7 +450,19 @@ var ctrl = function(err, p, ctx) {
     };
 
     ctx.options.prepareItem(file, function(session) {
+      if (quitting) {
+        loading = false;
+        userSkipping = false;
+        pendingDelta = 0;
+        return;
+      }
       p.stop(function() {
+        if (quitting) {
+          loading = false;
+          userSkipping = false;
+          pendingDelta = 0;
+          return;
+        }
         ui.showLabels('state');
         generation++;
         switching = false;
@@ -462,8 +478,16 @@ var ctrl = function(err, p, ctx) {
         lastSubtitleId = subtitleId || 1;
         mediaInfo = {};
         p.load(xtend(item, { autoplay: true, startTime: session.resumeAt }), function(err) {
-          if (err) debug('could not load %s: %o', item.path, err);
-          else {
+          if (quitting) {
+            loading = false;
+            userSkipping = false;
+            pendingDelta = 0;
+            return;
+          }
+          if (err) {
+            debug('could not load %s: %o', item.path, err);
+            awaitingSeek = false;
+          } else {
             finished = false;
             awaitingSeek = false;
           }
@@ -474,7 +498,7 @@ var ctrl = function(err, p, ctx) {
   };
 
   var previousInPlaylist = function() {
-    if (ctx.mode !== 'launch') return;
+    if (ctx.mode !== 'launch' || quitting) return;
     if (loading) {
       pendingDelta--;
       return;
