@@ -103,21 +103,19 @@ exports.prepare = function(options, item, cb) {
     var switcher = info.audio.length > 1 ? audioSwitcher(options, file, info.audio) : null;
     if (info.subtitles.length) console.log('Extracting subtitle tracks...');
 
-    var found = [];
-    var extract = function(i) {
-      if (i === info.subtitles.length) return cb(found, switcher);
-      var track = info.subtitles[i];
-      mkv.extractSubtitle(file, track.index, function(err, vtt) {
-        if (err) debug('could not extract subtitle %s: %o', track.index, err);
-        else found.push({
+    var indexes = info.subtitles.map(function(track) { return track.index; });
+    mkv.extractSubtitles(file, indexes, function(results) {
+      var found = [];
+      info.subtitles.forEach(function(track, i) {
+        if (results[i] === null) return;
+        found.push({
           name: track.name,
           language: track.language,
-          data: vtt,
+          data: results[i],
           isDefault: !!track.isDefault
         });
-        extract(i + 1);
       });
-    };
-    extract(0);
+      cb(found, switcher);
+    });
   });
 };

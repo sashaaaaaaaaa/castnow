@@ -74,6 +74,8 @@ order (comma-separated). Applies when no explicit/sidecar subtitle is selected.
 If no preferred language matches, castnow falls back to the MKV default subtitle
 track (or the first embedded track).
 
+* `--tracks-port 4105` Port used to serve the files created for switching audio tracks.
+
 * `--subtitle-scale 1.5` Scaling factor for the size of the subtitle font. Default is 1.0.
 
 * `--subtitle-color #FFFFFFFF` Foreground RGBA color of the subtitle font.
@@ -135,6 +137,8 @@ n / >   // next file in the playlist (own tracks, subtitles and resume position)
 p / <   // previous file in the playlist
 c       // next subtitle track, including off (MKV files)
 a       // next audio track (MKV files, needs ffmpeg and ffprobe)
+C       // previous subtitle track (shift+c)
+A       // previous audio track (shift+a)
 g       // subtitles 0.5 seconds earlier
 h       // subtitles 0.5 seconds later
 r       // reset subtitle timing
@@ -144,6 +148,19 @@ s       // stop playback
 q       // quit the whole playlist and close the receiver app on the TV
 
 ```
+
+### Embedded MKV tracks
+
+For a local MKV file, castnow offers the embedded text subtitles and audio tracks.
+This needs ffmpeg and ffprobe, and doesn't apply with `--tomp4`. Image-based
+subtitles (PGS, VobSub) aren't supported.
+
+The `Tracks` line in the player shows what is active, for example
+`Subtitles 1/3 eng  |  Audio 1/2 eng`. The audio part appears only if the file has
+more than one audio track. Switching audio can take a while the first time,
+because ffmpeg writes a temporary MP4 for that track.
+
+All subtitle tracks are extracted in a single pass before the file starts playing.
 
 ### YouTube Support
 
@@ -183,6 +200,14 @@ screen -S cast_session -X stuff 'm'
 
 // Subtitles.
 screen -S cast_session -X stuff 't'
+
+// Next / previous subtitle track.
+screen -S cast_session -X stuff 'c'
+screen -S cast_session -X stuff 'C'
+
+// Next / previous audio track.
+screen -S cast_session -X stuff 'a'
+screen -S cast_session -X stuff 'A'
 
 // Volume up.
 screen -S cast_session -X stuff $'\e[A'

@@ -1,6 +1,9 @@
 // Track listing, subtitle extraction and audio remuxing via ffprobe/ffmpeg.
 var execFile = require('child_process').execFile;
 var fs = require('fs');
+var os = require('os');
+var path = require('path');
+var debug = require('debug')('castnow:mkv');
 
 var TEXT_CODECS = ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'];
 
@@ -35,9 +38,60 @@ exports.probe = function(file, cb) {
     });
 };
 
-exports.extractSubtitle = function(file, index, cb) {
+var extractSubtitle = function(file, index, cb) {
   execFile('ffmpeg', ['-v', 'error', '-nostdin', '-i', file, '-map', '0:' + index, '-f', 'webvtt', 'pipe:1'],
     { maxBuffer: 50 * 1024 * 1024 }, cb);
+};
+
+var extractOneByOne = function(file, indexes, cb) {
+  var results = [];
+  var next = function(i) {
+    if (i === indexes.length) return cb(results);
+    extractSubtitle(file, indexes[i], function(err, vtt) {
+      if (err) debug('could not extract subtitle %s: %o', indexes[i], err);
+      results[i] = err ? null : vtt;
+      next(i + 1);
+    });
+  };
+  next(0);
+};
+
+// Every ffmpeg run reads the whole file, so write all the tracks in one run.
+// Calls back with one entry per index: the WebVTT text, or null if it failed.
+exports.extractSubtitles = function(file, indexes, cb) {
+  if (!indexes.length) return cb([]);
+  var directory;
+  try {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'castnow-subs-'));
+  } catch (e) {
+    return extractOneByOne(file, indexes, cb);
+  }
+  var outputs = indexes.map(function(index) { return path.join(directory, index + '.vtt'); });
+  var cleanup = function() {
+    outputs.forEach(function(output) { try { fs.unlinkSync(output); } catch (e) {} });
+    try { fs.rmdirSync(directory); } catch (e) {}
+  };
+  process.once('exit', cleanup);
+
+  var args = ['-v', 'error', '-nostdin', '-i', file];
+  indexes.forEach(function(index, i) {
+    args.push('-map', '0:' + index, '-f', 'webvtt', outputs[i]);
+  });
+
+  execFile('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 }, function(err) {
+    var results;
+    if (!err) {
+      try {
+        results = outputs.map(function(output) { return fs.readFileSync(output, 'utf8'); });
+      } catch (e) { err = e; }
+    }
+    cleanup();
+    process.removeListener('exit', cleanup);
+    if (!err) return cb(results);
+    // One bad track fails the whole run, so retry separately to keep the others.
+    debug('single-pass extraction failed: %o', err);
+    extractOneByOne(file, indexes, cb);
+  });
 };
 
 // Copy the video and one audio track into a seekable MP4.

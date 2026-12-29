@@ -159,6 +159,8 @@ if (opts.help) {
     'right                    Seek forward',
     'c                        Next subtitle track (MKV)',
     'a                        Next audio track (MKV)',
+    'shift+c                  Previous subtitle track (MKV)',
+    'shift+a                  Previous audio track (MKV)',
     'g                        Subtitles 0.5 seconds earlier',
     'h                        Subtitles 0.5 seconds later',
     'r                        Reset subtitle timing',
@@ -329,7 +331,7 @@ var ctrl = function(err, p, ctx) {
     var remaining = duration > 0 ? Math.max(0, duration - position) : NaN;
     var timeLabel = formatClock(position) + ' elapsed  /  -' + formatClock(remaining) + ' remaining';
     ui.setLabel('time', 'Time', timeLabel);
-    ui.showLabels('state', 'source', 'time', 'track');
+    showPlaybackLabels();
     ui.render();
   };
 
@@ -478,6 +480,8 @@ var ctrl = function(err, p, ctx) {
         subtitleId = item.activeTrackIds[0] || 0;
         lastSubtitleId = subtitleId || 1;
         mediaInfo = {};
+        audioNote = null;
+        updateTrackLine();
         p.load(xtend(item, { autoplay: true, startTime: session.resumeAt }), function(err) {
           if (quitting) {
             loading = false;
@@ -534,35 +538,60 @@ var ctrl = function(err, p, ctx) {
   var subtitleId = (ctx.options.activeTrackIds || [])[0] || 0; // 0 is off
   var lastSubtitleId = subtitleId || 1;
 
+  // The "Tracks" line always says what is active. `audioNote` replaces the
+  // audio part while a switch is being prepared or after it has failed.
+  var hasTrackLine = false;
+  var audioNote = null;
+
+  var showPlaybackLabels = function() {
+    var names = ['state', 'source', 'time'];
+    if (hasTrackLine) names.push('track');
+    ui.showLabels.apply(ui, names);
+  };
+
+  var trackName = function(number, list) {
+    return (number + 1) + '/' + list.length + ' ' + list[number].name;
+  };
+
+  var updateTrackLine = function() {
+    var parts = [];
+    var media = ctx.options.media;
+    var subtitles = (media && media.tracks) || currentMedia().tracks;
+    if (subtitles && subtitles.length) {
+      parts.push('Subtitles ' + (subtitles[subtitleId - 1] ? trackName(subtitleId - 1, subtitles) : 'off'));
+    }
+    var audio = ctx.options.audioSwitcher;
+    if (audio) parts.push('Audio ' + (audioNote || trackName(audio.current(), audio.tracks)));
+    hasTrackLine = parts.length > 0;
+    debug('tracks: %s', parts.join(' | '));
+    if (hasTrackLine) ui.setLabel('track', 'Tracks', parts.join('  |  '));
+    showPlaybackLabels();
+    ui.render();
+  };
+
   var showSubtitle = function(id, cb) {
     subtitleId = id;
     if (id) lastSubtitleId = id;
     p.sessionRequest({ type: 'EDIT_TRACKS_INFO', activeTrackIds: id ? [id] : [] }, cb);
+    updateTrackLine();
   };
 
-  var announce = function(name, value) {
-    debug('%s: %s', name, value);
-    ui.setLabel('track', name, value);
-    ui.showLabels('state', 'source', 'time', 'track');
-    ui.render();
-  };
-
-  var cycleSubtitles = function() {
+  var cycleSubtitles = function(step) {
     var available = currentMedia().tracks;
     if (!available) return;
-    var id = (subtitleId + 1) % (available.length + 1);
-    showSubtitle(id);
-    announce('Subtitles', id ? id + '/' + available.length + ' ' + available[id - 1].name : 'off');
+    var count = available.length + 1; // one extra for "off"
+    showSubtitle((subtitleId + step + count) % count);
   };
 
   var switching = false;
-  var cycleAudio = function() {
+  var cycleAudio = function(step) {
     var audio = ctx.options.audioSwitcher;
     if (!audio || switching) return;
     switching = true;
-    var number = (audio.current() + 1) % audio.tracks.length;
-    var label = (number + 1) + '/' + audio.tracks.length + ' ' + audio.tracks[number].name;
-    announce('Audio', 'preparing ' + label + '...');
+    var number = (audio.current() + step + audio.tracks.length) % audio.tracks.length;
+    var label = trackName(number, audio.tracks);
+    audioNote = 'preparing ' + label + '...';
+    updateTrackLine();
     var original = { path: ctx.options.path, type: ctx.options.type };
     var started = generation;
     audio.select(number, original, function(err, item) {
@@ -570,7 +599,8 @@ var ctrl = function(err, p, ctx) {
       if (err) {
         switching = false;
         debug('could not switch audio: %o', err);
-        return announce('Audio', 'could not switch to ' + label);
+        audioNote = 'could not switch to ' + label;
+        return updateTrackLine();
       }
       var position = p.getPosition() / 1000 || 0;
       var media = xtend(ctx.options.media);
@@ -585,9 +615,13 @@ var ctrl = function(err, p, ctx) {
         activeTrackIds: subtitleId ? [subtitleId] : []
       }, function(loadErr) {
         switching = false;
-        if (loadErr) return announce('Audio', 'could not load ' + label);
+        if (loadErr) {
+          audioNote = 'could not load ' + label;
+          return updateTrackLine();
+        }
         awaitingSeek = false;
-        announce('Audio', label);
+        audioNote = null;
+        updateTrackLine();
       });
     });
   };
@@ -644,8 +678,11 @@ var ctrl = function(err, p, ctx) {
     },
 
     // next subtitle / audio track
-    c: cycleSubtitles,
-    a: cycleAudio,
+    c: function() { cycleSubtitles(1); },
+    a: function() { cycleAudio(1); },
+    // previous subtitle / audio track (shift)
+    C: function() { cycleSubtitles(-1); },
+    A: function() { cycleAudio(-1); },
 
     // volume up
     up: function() {
@@ -757,6 +794,7 @@ var ctrl = function(err, p, ctx) {
     process.stdin.on('keypress', function(ch, key) {
       // keypress provides no `key` for punctuation, only the character.
       var name = (key && key.name) || ch;
+      if (key && key.shift && !key.ctrl && (name === 'c' || name === 'a')) name = name.toUpperCase();
       if (name && keyMappings.hasOwnProperty(name)) {
         debug('key pressed: %s', name);
         keyMappings[name]();
@@ -766,6 +804,8 @@ var ctrl = function(err, p, ctx) {
       }
     });
   }
+
+  if (ctx.mode === 'launch') updateTrackLine();
 
   if (opts.command) {
     var commands = opts.command.split(",");
