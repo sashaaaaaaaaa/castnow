@@ -94,7 +94,7 @@ try {
 
 var optConfig = {
   boolean: "tomp4 quiet bypass-srt-encoding loop shuffle recursive exit help".split(/\s+/),
-  string: "device address subtitles subtitle-language audio-language subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port command".split(/\s+/)
+  string: "device address subtitles subtitle-language audio-language subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port temp-dir command".split(/\s+/)
 }
 var args = rcOpts.concat(process.argv.slice(2));
 // minimist reads a negative value as a separate flag, so join it to its option.
@@ -142,6 +142,7 @@ if (opts.help) {
     '--transcode-port <port>  Specify the port to be used for serving a transcoded file',
     '--torrent-port <port>    Specify the port to be used for serving a torrented file',
     '--tracks-port <port>     Specify the port to be used for serving switched MKV audio tracks',
+    '--temp-dir <path>        Directory for temporary remuxed/transcoded MKV track files',
     '--stdin-port <port>      Specify the port to be used for serving a file read from stdin',
     '--command <key1>,<key2>  Execute key command(s) (where each <key> is one of the keys listed below)',
     '--exit                   Exit when playback begins or --command completes',

@@ -89,6 +89,9 @@ enough free space and cleaned up on exit. Can also be set in `.castnowrc`.
 
 * `--tracks-port 4105` Port used to serve the files created for switching audio tracks.
 
+* `--temp-dir /path/to/dir` Directory for temporary remuxed MKV audio-track files.
+Defaults to an auto-selected writable directory with enough free space.
+
 * `--subtitle-scale 1.5` Scaling factor for the size of the subtitle font. Default is 1.0.
 
 * `--subtitle-color #FFFFFFFF` Foreground RGBA color of the subtitle font.

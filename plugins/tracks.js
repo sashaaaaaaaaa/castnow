@@ -71,8 +71,21 @@ var ensureServer = function(options, cb) {
 // All temporary MP4s live in one hidden directory per process, on a filesystem
 // that has enough free space (never silently filling a nearly-full /tmp).
 var tempDir = null;
-var tempDirFor = function(file) {
+var tempDirFor = function(file, options) {
   if (tempDir) return tempDir;
+  options = options || {};
+  var configured = options['temp-dir'];
+  if (configured) {
+    try { fs.mkdirSync(configured, { recursive: true }); } catch (e) {}
+    try {
+      tempDir = fs.mkdtempSync(path.join(configured, '.castnow-tracks-' + process.pid + '-'));
+      process.once('exit', function() { removeDirectory(tempDir); });
+      debug('remux temp directory: %s', tempDir);
+      return tempDir;
+    } catch (e) {
+      debug('could not use configured temp dir %s: %o', configured, e);
+    }
+  }
   var needed = 0;
   try { needed = fs.statSync(file).size; } catch (e) {}
   // Room for current + prefetched copy plus headroom.
@@ -297,7 +310,7 @@ var audioSwitcher = function(options, file, tracks, originalItem) {
 
   var runRemux = function(number, opts) {
     var urlKey = id + '-' + number;
-    var output = path.join(tempDirFor(file), id + '-' + number + '.mp4');
+    var output = path.join(tempDirFor(file, options), id + '-' + number + '.mp4');
     var task = createTask({
       key: urlKey,
       background: !!opts.background,
@@ -475,7 +488,7 @@ exports.prefetchItem = function(options, nextItem) {
       task: null
     };
 
-    var output = path.join(tempDirFor(file), entry.urlKey + '.mp4');
+    var output = path.join(tempDirFor(file, options), entry.urlKey + '.mp4');
     entry.path = output;
 
     var task = createTask({
