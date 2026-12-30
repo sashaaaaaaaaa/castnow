@@ -100,7 +100,7 @@ Defaults to an auto-selected writable directory with enough free space.
 
 * `--myip 192.168.1.8` Your main IP address \(useful if you have multiple network adapters)
 
-* The terminal player display shows elapsed playback time and remaining time (when the media duration is available).
+* The terminal player display shows elapsed playback time and remaining or total time (when the media duration is available). Press `d` to toggle.
 
 * `--quiet` Hide the player timeline.
 

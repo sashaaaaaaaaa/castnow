@@ -159,6 +159,7 @@ if (opts.help) {
     'down                     Volume Down',
     'left                     Seek backward',
     'right                    Seek forward',
+    'd                        Toggle remaining/total time display',
     'c                        Next subtitle track (MKV)',
     'a                        Next audio track (MKV)',
     'shift+c                  Previous subtitle track (MKV)',
@@ -314,6 +315,7 @@ var ctrl = function(err, p, ctx) {
   };
 
   var mouse = null;
+  var showTotalTime = false;
 
   var updatePlaybackTime = function() {
     if (!p.getPosition) return;
@@ -330,8 +332,13 @@ var ctrl = function(err, p, ctx) {
       ui.setProgress(Math.min(100, position / duration * 100));
     }
 
-    var remaining = duration > 0 ? Math.max(0, duration - position) : NaN;
-    var timeLabel = formatClock(position) + ' elapsed  /  -' + formatClock(remaining) + ' remaining';
+    var timeLabel;
+    if (showTotalTime) {
+      timeLabel = formatClock(position) + ' elapsed  /  ' + formatClock(duration) + ' total';
+    } else {
+      var remaining = duration > 0 ? Math.max(0, duration - position) : NaN;
+      timeLabel = formatClock(position) + ' elapsed  /  -' + formatClock(remaining) + ' remaining';
+    }
     ui.setLabel('time', 'Time', timeLabel);
     showPlaybackLabels();
     ui.render();
@@ -883,6 +890,12 @@ var ctrl = function(err, p, ctx) {
     r: function() {
       if (!ctx.options.adjustSubtitleOffset) return;
       adjustSubtitles(-(ctx.options.getSubtitleOffset ? ctx.options.getSubtitleOffset() : 0));
+    },
+
+    // toggle elapsed/remaining vs elapsed/total time display
+    d: function() {
+      showTotalTime = !showTotalTime;
+      updatePlaybackTime();
     },
 
     // stop playback
