@@ -117,10 +117,13 @@ p.load = function(item, cb) {
   if (cb) cb(null, p.currentSession);
 };
 p.getStatus = function(cb) {
-  var full = {};
-  Object.keys(p.currentSession || {}).forEach(function(k) { full[k] = p.currentSession[k]; });
-  full.media = media;
-  setImmediate(cb, null, full);
+  setImmediate(function() {
+    var full = {};
+    Object.keys(p.currentSession || {}).forEach(function(k) { full[k] = p.currentSession[k]; });
+    full.currentTime = (tl.getPosition() || 0) / 1000;
+    full.media = media;
+    cb(null, full);
+  });
 };
 p.getPosition = function() { return tl.getPosition(); };
 p.seek = function(seconds, cb) {

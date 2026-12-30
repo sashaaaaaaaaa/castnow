@@ -94,7 +94,7 @@ try {
 
 var optConfig = {
   boolean: "tomp4 quiet bypass-srt-encoding loop shuffle recursive exit help".split(/\s+/),
-  string: "device address subtitles subtitle-language subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port command".split(/\s+/)
+  string: "device address subtitles subtitle-language audio-language subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port command".split(/\s+/)
 }
 var args = rcOpts.concat(process.argv.slice(2));
 // minimist reads a negative value as a separate flag, so join it to its option.
@@ -122,6 +122,7 @@ if (opts.help) {
     '--address <ip>           The IP address or hostname of your Chromecast device',
     '--subtitles <path/url>   Path or URL to an SRT or VTT file (first file of a playlist)',
     '--subtitle-language <l>  Preferred subtitle languages, comma-separated (e.g. en,eng)',
+    '--audio-language <l>     Preferred audio track languages, comma-separated (e.g. en,eng)',
     '--subtitle-scale <scale> Subtitle font scale',
     '--subtitle-color <color> Subtitle font RGBA color',
     '--subtitle-offset <seconds> Shift subtitle timing (positive = later, negative = earlier)',
@@ -428,6 +429,9 @@ var ctrl = function(err, p, ctx) {
     if (!playlist.length) return quit();
     loading = true;
     userSkipping = true;
+    switching = false;
+    pendingAudioSteps = 0;
+    manualAudio = false;
     var file = playlist.shift();
     if (ctx.options.loop)
       playlist.push(file);
@@ -469,6 +473,7 @@ var ctrl = function(err, p, ctx) {
         ui.showLabels('state');
         generation++;
         switching = false;
+        pendingAudioSteps = 0;
         if (ctx.options.audioSwitcher) ctx.options.audioSwitcher.dispose();
         var item = session.load;
         ctx.options.path = item.path;
@@ -495,8 +500,10 @@ var ctrl = function(err, p, ctx) {
           } else {
             finished = false;
             awaitingSeek = false;
+            lastLoaded = { path: item.path, type: item.type };
           }
           doneLoading();
+          if (!err) schedulePreferredAudio();
         });
       });
     });
@@ -584,46 +591,179 @@ var ctrl = function(err, p, ctx) {
   };
 
   var switching = false;
-  var cycleAudio = function(step) {
+  var pendingAudioSteps = 0;
+  var manualAudio = false; // user chose audio manually for this item
+  var lastLoaded = { path: ctx.options.path, type: ctx.options.type };
+
+  // Fresh position from the receiver, with a safe fallback when timeline info is missing.
+  var currentPosition = function(cb) {
+    var fallback = function() {
+      var pos = p.getPosition && p.getPosition();
+      cb(typeof pos === 'number' && isFinite(pos) && pos > 0 ? pos / 1000 : 0);
+    };
+    if (!p.getStatus) return fallback();
+    p.getStatus(function(err, status) {
+      if (!err && status && typeof status.currentTime === 'number' && isFinite(status.currentTime)) {
+        return cb(status.currentTime);
+      }
+      fallback();
+    });
+  };
+
+  var switchAudioTo = function(number, isAuto) {
     var audio = ctx.options.audioSwitcher;
-    if (!audio || switching) return;
+    if (!audio || quitting) return;
     switching = true;
-    var number = (audio.current() + step + audio.tracks.length) % audio.tracks.length;
     var label = trackName(number, audio.tracks);
+    var previousNumber = audio.current();
     audioNote = 'preparing ' + label + '...';
     updateTrackLine();
-    var original = { path: ctx.options.path, type: ctx.options.type };
+
     var started = generation;
-    audio.select(number, original, function(err, item) {
-      if (started !== generation || loading) return;
-      if (err) {
+    audio.select(number, { priority: true, background: !!isAuto }, function(err, item) {
+      if (started !== generation || loading || quitting) return;
+      // User took over manually while we were preparing an automatic switch.
+      if (isAuto && manualAudio) {
         switching = false;
-        debug('could not switch audio: %o', err);
-        audioNote = 'could not switch to ' + label;
-        return updateTrackLine();
-      }
-      var position = p.getPosition() / 1000 || 0;
-      var media = xtend(ctx.options.media);
-      delete media.duration;
-      awaitingSeek = true; // don't save the position while reloading
-      p.load({
-        path: item.path,
-        type: item.type,
-        media: media,
-        autoplay: true,
-        startTime: position,
-        activeTrackIds: subtitleId ? [subtitleId] : []
-      }, function(loadErr) {
-        switching = false;
-        if (loadErr) {
-          audioNote = 'could not load ' + label;
-          return updateTrackLine();
-        }
-        awaitingSeek = false;
         audioNote = null;
         updateTrackLine();
+        if (pendingAudioSteps) {
+          var steps = pendingAudioSteps;
+          pendingAudioSteps = 0;
+          cycleAudio(steps);
+        }
+        return;
+      }
+      if (err) {
+        switching = false;
+        var queued = pendingAudioSteps;
+        pendingAudioSteps = 0;
+        debug('could not switch audio: %o', err);
+        // On an automatic preferred-audio switch, quietly keep the audio already playing.
+        audioNote = isAuto ? null : 'could not switch to ' + label;
+        updateTrackLine();
+        if (queued) cycleAudio(queued);
+        return;
+      }
+
+      var wasPlaying = !p.currentSession || p.currentSession.playerState !== 'PAUSED';
+      currentPosition(function(position) {
+        if (started !== generation || loading || quitting) return;
+        if (isAuto && manualAudio) {
+          switching = false;
+          audioNote = null;
+          updateTrackLine();
+          if (pendingAudioSteps) {
+            var steps = pendingAudioSteps;
+            pendingAudioSteps = 0;
+            cycleAudio(steps);
+          }
+          return;
+        }
+        var media = xtend(ctx.options.media);
+        delete media.duration;
+        delete media.contentId;
+        delete media.contentType;
+        awaitingSeek = true; // don't save the position while reloading
+        var loadOpts = {
+          path: item.path,
+          type: item.type,
+          media: media,
+          streamType: ctx.options.streamType || 'BUFFERED',
+          autoplay: wasPlaying,
+          startTime: position,
+          activeTrackIds: subtitleId ? [subtitleId] : []
+        };
+        var tryLoad = function(retried) {
+          p.load(loadOpts, function(loadErr) {
+            if (started !== generation || loading || quitting) return;
+            if (loadErr && !retried) {
+              debug('audio load failed, retrying once: %o', loadErr);
+              return tryLoad(true);
+            }
+            if (loadErr) {
+              // A failed LOAD can stop the session on the TV; restore what was playing.
+              pendingAudioSteps = 0;
+              debug('could not load switched audio, restoring previous stream: %o', loadErr);
+              var restoreOpts = xtend(loadOpts, {
+                path: lastLoaded.path,
+                type: lastLoaded.type
+              });
+              return p.load(restoreOpts, function(restoreErr) {
+                if (started !== generation || loading || quitting) return;
+                switching = false;
+                awaitingSeek = false;
+                if (!restoreErr) audio.commit(previousNumber);
+                audioNote = isAuto ? null : 'could not switch to ' + label;
+                updateTrackLine();
+              });
+            }
+            switching = false;
+            awaitingSeek = false;
+            audio.commit(number);
+            lastLoaded = { path: item.path, type: item.type };
+            audioNote = null;
+            updateTrackLine();
+            audio.prefetchNext();
+            if (pendingAudioSteps) {
+              var steps = pendingAudioSteps;
+              pendingAudioSteps = 0;
+              cycleAudio(steps);
+            }
+          });
+        };
+        tryLoad(false);
       });
     });
+  };
+
+  var cycleAudio = function(step) {
+    var audio = ctx.options.audioSwitcher;
+    if (!audio || quitting) return;
+    manualAudio = true; // don't let automatic preferred-audio override the user's choice
+    if (switching || loading) {
+      // Queue extra presses instead of dropping them; applied once loading finishes.
+      pendingAudioSteps += step;
+      return;
+    }
+    pendingAudioSteps = 0;
+    var count = audio.tracks.length;
+    var number = (((audio.current() + step) % count) + count) % count;
+    switchAudioTo(number, false);
+  };
+
+  // True when the receiver is already playing the audio we want.
+  var onDesiredAudio = function(audio) {
+    var target = audio.desiredIndex;
+    if (target === undefined || audio.current() !== target) return false;
+    // A default track with a codec the receiver can't decode in MKV (Vorbis/DTS)
+    // only has sound once its remuxed MP4 is loaded.
+    return audio.isDirect(target) || lastLoaded.path !== audio.originalPath;
+  };
+
+  // Switch to --audio-language once playback is underway. Never blocks playback.
+  var schedulePreferredAudio = function() {
+    var audio = ctx.options.audioSwitcher;
+    if (!audio || quitting) return;
+    audio.prefetchNext();
+    if (onDesiredAudio(audio) || manualAudio) return;
+    var target = audio.desiredIndex;
+    var started = generation;
+    var attempts = 0;
+    var tryStart = function() {
+      if (started !== generation || quitting || loading || manualAudio) return;
+      if (ctx.options.audioSwitcher !== audio || onDesiredAudio(audio)) return;
+      // Wait for initial seek / playback session to settle before reloading.
+      if ((awaitingSeek || !p.currentSession) && attempts < 5) {
+        attempts++;
+        var again = setTimeout(tryStart, 2000);
+        if (again.unref) again.unref();
+        return;
+      }
+      switchAudioTo(target, true);
+    };
+    var timer = setTimeout(tryStart, 800);
+    if (timer.unref) timer.unref();
   };
 
   var adjustSubtitles = function(delta) {
@@ -805,7 +945,11 @@ var ctrl = function(err, p, ctx) {
     });
   }
 
-  if (ctx.mode === 'launch') updateTrackLine();
+  if (ctx.mode === 'launch') {
+    updateTrackLine();
+    lastLoaded = { path: ctx.options.path, type: ctx.options.type };
+    schedulePreferredAudio();
+  }
 
   if (opts.command) {
     var commands = opts.command.split(",");

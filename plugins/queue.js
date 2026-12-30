@@ -28,23 +28,42 @@ module.exports = function(ctx, next) {
     var load = xtend(item);
     if (item.media) load.media = xtend(item.media);
     load.activeTrackIds = [];
-    tracks.prepare(options, load, function(embedded, switcher) {
-      subtitles.prepare(ctx.options, load, item === first ? external : null, embedded, function() {
-        var key = keyFor(options, load, single);
-        var saved = key && history.get(key);
-        cb({
-          load: load,
-          audioSwitcher: switcher,
-          resumeKey: key,
-          resumeAt: saved && saved.position > 0 ? saved.position : 0
+    tracks.prepare(options, load, function(embedded, switcher, readyPreferred) {
+      var startSubs = function() {
+        subtitles.prepare(ctx.options, load, item === first ? external : null, embedded, function() {
+          var key = keyFor(options, load, single);
+          var saved = key && history.get(key);
+          // Background-prepare the preferred audio of the next playlist item.
+          if (options.playlist && options.playlist[0]) tracks.prefetchItem(options, options.playlist[0]);
+          cb({
+            load: load,
+            audioSwitcher: switcher,
+            resumeKey: key,
+            resumeAt: saved && saved.position > 0 ? saved.position : 0
+          });
         });
-      });
+      };
+      // Preferred audio was already remuxed by lookahead: start straight on it.
+      if (switcher && readyPreferred) {
+        switcher.select(readyPreferred.index, function(err, remuxed) {
+          if (!err && remuxed) {
+            load.path = remuxed.path;
+            load.type = remuxed.type;
+            switcher.commit(readyPreferred.index);
+          }
+          startSubs();
+        });
+      } else {
+        startSubs();
+      }
     });
   };
 
   // The first item was already merged into the options; it is the last one played.
   var current = options.loop ? options.playlist[options.playlist.length - 1] : options.playlist_history[0];
   prepare(current, function(session) {
+    ctx.options.path = session.load.path;
+    ctx.options.type = session.load.type;
     ctx.options.media = session.load.media;
     ctx.options.activeTrackIds = session.load.activeTrackIds;
     ctx.options.audioSwitcher = session.audioSwitcher;

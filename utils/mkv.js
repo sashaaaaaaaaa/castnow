@@ -94,33 +94,141 @@ exports.extractSubtitles = function(file, indexes, cb) {
   });
 };
 
-// Copy the video and one audio track into a seekable MP4.
-exports.remux = function(file, audio, output, cb) {
-  // MP4 audio support varies by ffmpeg build; try common encoders before failing.
-  var codecs = audio.codec === 'aac'
-    ? [['-c:a', 'copy']]
-    : [
-        ['-c:a', 'aac', '-ac', '2', '-b:a', '192k'],
-        ['-c:a', 'libmp3lame', '-ac', '2', '-b:a', '192k'],
-        ['-c:a', 'ac3', '-ac', '2', '-b:a', '192k'],
-        ['-c:a', 'mp2', '-ac', '2', '-b:a', '192k']
-      ];
+// Make sure no ffmpeg remux keeps running after castnow exits (e.g. `q` mid-switch).
+var liveChildren = [];
+process.once('exit', function() {
+  liveChildren.forEach(function(c) { try { c.kill('SIGKILL'); } catch (e) {} });
+});
 
-  var tryCodec = function(i, lastErr) {
-    if (i === codecs.length) return cb(lastErr || new Error('No usable audio encoder for remux'));
-    var args = ['-v', 'error', '-nostdin', '-y', '-i', file, '-map', '0:v:0', '-map', '0:' + audio.index,
-      '-c:v', 'copy'].concat(codecs[i], ['-movflags', '+faststart', output]);
-    execFile('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 }, function(err) {
-      if (!err) return cb(null);
-      // Try the next encoder only for encoder/codec-selection failures.
-      var msg = String(err.message || err);
-      if (/Unknown encoder|Encoder .* not found|Error selecting an encoder/i.test(msg)) {
-        try { fs.unlinkSync(output); } catch (e) {}
-        return tryCodec(i + 1, err);
-      }
-      cb(err);
-    });
+// Codecs Chromecast can play directly (in MKV and inside MP4) without transcoding.
+var NATIVE_AUDIO = { aac: true, ac3: true, eac3: true, mp3: true };
+exports.NATIVE_AUDIO = NATIVE_AUDIO;
+// Remember the first working transcoder so later switches don't retry broken ones.
+var workingEncoder = null;
+var encoderSet = null; // null = not queried yet; false = query failed
+var encoderWaiters = [];
+
+// Query `ffmpeg -encoders` once so we never launch ffmpeg with an encoder this
+// build lacks (e.g. native aac or libx264 missing on minimal ffmpeg builds).
+var availableEncoders = function(cb) {
+  if (encoderSet !== null) return process.nextTick(function() { cb(encoderSet); });
+  encoderWaiters.push(cb);
+  if (encoderWaiters.length > 1) return;
+  execFile('ffmpeg', ['-hide_banner', '-encoders'], { maxBuffer: 10 * 1024 * 1024 }, function(err, stdout) {
+    if (!err && stdout) {
+      var set = {};
+      String(stdout).split('\n').forEach(function(line) {
+        var m = line.match(/^\s*[A-Z.]{6}\s+(\S+)/);
+        if (m) set[m[1]] = true;
+      });
+      encoderSet = set;
+    } else {
+      encoderSet = false;
+    }
+    var waiting = encoderWaiters.splice(0);
+    waiting.forEach(function(fn) { fn(encoderSet); });
+  });
+};
+
+var encoderArgs = function(name) {
+  if (name === 'aac') return ['-c:a', 'aac', '-b:a', '192k'];
+  if (name === 'libmp3lame') return ['-c:a', 'libmp3lame', '-ac', '2', '-b:a', '192k'];
+  if (name === 'ac3') return ['-c:a', 'ac3', '-ac', '2', '-b:a', '192k'];
+  return ['-c:a', 'mp2', '-ac', '2', '-b:a', '192k'];
+};
+
+// Copy the video and one audio track into a seekable MP4. Audio that Chromecast
+// plays natively in MP4 (including 5.1 E-AC-3/AC-3) is copied without re-encoding.
+// Skips +faststart: serve-mp4 supports byte ranges, so the receiver reads moov at
+// the end directly instead of ffmpeg rewriting the whole multi-GB file a second time.
+// Returns a cancel() function that kills ffmpeg and suppresses the callback.
+exports.remux = function(file, audio, output, cb) {
+  var cancelled = false;
+  var child = null;
+  var finished = false;
+
+  var cleanup = function() {
+    try { fs.unlinkSync(output); } catch (e) {}
   };
 
-  tryCodec(0);
+  var cancel = function() {
+    cancelled = true;
+    cleanup();
+    if (child) {
+      try { child.kill('SIGKILL'); } catch (e) {}
+    }
+  };
+
+  availableEncoders(function(set) {
+    if (cancelled) return;
+    var has = function(name) { return !set || !!set[name]; };
+    var encoders = ['aac', 'libmp3lame', 'ac3', 'mp2'].filter(has);
+    if (workingEncoder && encoders.indexOf(workingEncoder) === -1) encoders.unshift(workingEncoder);
+    else if (workingEncoder) {
+      encoders = [workingEncoder].concat(encoders.filter(function(n) { return n !== workingEncoder; }));
+    }
+    var audioOptions = [];
+    if (NATIVE_AUDIO[audio.codec]) audioOptions.push({ name: 'copy', args: ['-c:a', 'copy'], transcode: false });
+    encoders.forEach(function(name) {
+      audioOptions.push({ name: name, args: encoderArgs(name), transcode: true });
+    });
+
+    var videoOptions = [
+      { name: 'copy', args: ['-c:v', 'copy'] },
+      { name: 'libx264', args: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p'] },
+      { name: 'mpeg4', args: ['-c:v', 'mpeg4', '-q:v', '4', '-pix_fmt', 'yuv420p'] }
+    ].filter(function(v) { return v.name === 'copy' || has(v.name); });
+
+    var isRetryable = function(err) {
+      if (!err || cancelled || err.killed || err.code === 'ENOENT') return false;
+      var msg = String(err.message || err);
+      return /Unknown encoder|Encoder .* not found|Error selecting an encoder|not currently supported in container|Could not write header|incorrect codec parameters/i.test(msg);
+    };
+
+    var tryAudio = function(vi, ai, lastErr) {
+      if (cancelled) return;
+      if (vi === videoOptions.length) {
+        return done(lastErr || new Error('No usable encoder for remux'));
+      }
+      if (ai === audioOptions.length) return tryAudio(vi + 1, 0, lastErr);
+
+      var vOpt = videoOptions[vi];
+      var aOpt = audioOptions[ai];
+      var args = ['-v', 'error', '-nostdin', '-ignore_unknown', '-y', '-i', file,
+        '-map', '0:v:0', '-map', '0:' + audio.index, '-map_chapters', '-1', '-dn', '-sn']
+        .concat(vOpt.args, aOpt.args, ['-max_muxing_queue_size', '1024', output]);
+      child = execFile('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024, timeout: 15 * 60 * 1000, killSignal: 'SIGKILL' }, function(err) {
+        var idx = liveChildren.indexOf(child);
+        if (idx !== -1) liveChildren.splice(idx, 1);
+        child = null;
+        if (cancelled) {
+          cleanup();
+          return;
+        }
+        if (!err) {
+          if (aOpt.transcode) workingEncoder = aOpt.name;
+          return done(null);
+        }
+        if (isRetryable(err)) {
+          debug('remux attempt failed (%s, %s): %s', vOpt.name, aOpt.name, err.message || err);
+          cleanup();
+          return tryAudio(vi, ai + 1, err);
+        }
+        debug('remux failed: %s', String(err.message || err).slice(0, 500));
+        done(err);
+      });
+      liveChildren.push(child);
+    };
+
+    tryAudio(0, 0);
+  });
+
+  var done = function(err) {
+    if (cancelled || finished) return;
+    finished = true;
+    if (err) cleanup();
+    cb(err || null);
+  };
+
+  return cancel;
 };

@@ -74,6 +74,19 @@ order (comma-separated). Applies when no explicit/sidecar subtitle is selected.
 If no preferred language matches, castnow falls back to the MKV default subtitle
 track (or the first embedded track).
 
+* `--audio-language en,eng` Preferred embedded audio track languages, in priority
+order (comma-separated, e.g. `jpn` or `en,eng`). Falls back to the MKV default
+audio track when no language matches. Audio the Chromecast plays natively in MP4
+(AAC, AC-3, E-AC-3/DD+, MP3) is stream-copied without re-encoding, preserving
+5.1/Atmos sound; other codecs (Vorbis, DTS, etc.) are transcoded automatically.
+Playback starts right away instead of waiting for ffmpeg: if the preferred track
+is not the native default, castnow prepares its MP4 in the background and
+switches to it at the current position as soon as it is ready (unless you switch
+audio manually meanwhile). While an episode plays, castnow also pre-remuxes the
+preferred audio of the next playlist item in the background, so later items
+start directly on the preferred track. Temporary MP4s are stored on a drive with
+enough free space and cleaned up on exit. Can also be set in `.castnowrc`.
+
 * `--tracks-port 4105` Port used to serve the files created for switching audio tracks.
 
 * `--subtitle-scale 1.5` Scaling factor for the size of the subtitle font. Default is 1.0.
@@ -136,7 +149,8 @@ right   // seek forward (keep pressed / multiple press for faster seek)
 n / >   // next file in the playlist (own tracks, subtitles and resume position)
 p / <   // previous file in the playlist
 c       // next subtitle track, including off (MKV files)
-a       // next audio track (MKV files, needs ffmpeg and ffprobe)
+a       // next audio track (MKV files, needs ffmpeg and ffprobe; next track is
+        // pre-remuxed in background and extra presses while busy are queued)
 C       // previous subtitle track (shift+c)
 A       // previous audio track (shift+a)
 g       // subtitles 0.5 seconds earlier
