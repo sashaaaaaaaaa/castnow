@@ -2,14 +2,7 @@
 
 Castnow is a command-line utility that can be used to play back media files on
 your Chromecast device. It supports playback of local video files, videos on the web and torrents.
-You can also re-attach a running playback session \(this sentence should belong somewhere else).
-
-### Interested in being a castnow maintainer?
-
-I currently don't have that much time to maintain this project and have also lost some interest (to be honest).
-Main reason is that we have had a new TV for a few months that supports casting directly to it using
-DLNA \(you may wanna checkout [dlnacast](https://github.com/xat/dlnacast)).
-Feel free to contact me \( [simon@sope.io](simon@sope.io) ) if you want to be added as a maintainer to castnow.
+You can also re-attach a running playback session.
 
 ### Install
 
