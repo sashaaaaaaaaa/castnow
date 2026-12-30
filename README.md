@@ -75,8 +75,8 @@ order (comma-separated). Values can be language tags/aliases (`en`, `eng`,
 regex, e.g. `english`, `forced`, `jap.*`), explicit regex (`/director/i`), or a
 1-based track index (`2`, `#2`, `track:2`). Matching tries language tag/alias
 first, then title/name. Applies when no explicit/sidecar subtitle is selected.
-If nothing matches, castnow falls back to the MKV default subtitle track (or the
-first embedded track).
+If nothing matches, castnow falls back to the container default subtitle track
+(or the first embedded track).
 
 * `--subtitle-track <n>` Preferred subtitle track by 1-based index (same as
 passing a numeric value in `--subtitle-language`).
@@ -85,7 +85,7 @@ passing a numeric value in `--subtitle-language`).
 (comma-separated, e.g. `jpn`, `en,eng`, `ja`, `/commentary/`, `2`). Values can
 be language tags/aliases, track titles/names (word/regex), explicit regex, or a
 1-based track index. Matching tries language tag/alias first, then title/name.
-Falls back to the MKV default audio track when nothing matches. Audio the
+Falls back to the container default audio track when nothing matches. Audio the
 Chromecast plays natively in MP4 (AAC, AC-3, E-AC-3/DD+, MP3) is stream-copied
 without re-encoding, preserving 5.1/Atmos sound; other codecs (Vorbis, DTS,
 etc.) are transcoded automatically. Playback starts right away instead of
@@ -102,7 +102,7 @@ numeric value in `--audio-language`).
 
 * `--tracks-port 4105` Port used to serve the files created for switching audio tracks.
 
-* `--temp-dir /path/to/dir` Directory for temporary remuxed MKV audio-track files.
+* `--temp-dir /path/to/dir` Directory for temporary remuxed audio-track files.
 Defaults to an auto-selected writable directory with enough free space.
 
 * `--subtitle-scale 1.5` Scaling factor for the size of the subtitle font. Default is 1.0.
@@ -164,8 +164,8 @@ left    // seek backward (keep pressed / multiple press for faster seek)
 right   // seek forward (keep pressed / multiple press for faster seek)
 n / >   // next file in the playlist (own tracks, subtitles and resume position)
 p / <   // previous file in the playlist
-c       // next subtitle track, including off (MKV files)
-a       // next audio track (MKV files, needs ffmpeg and ffprobe; next track is
+c       // next subtitle track, including off (embedded text subtitles)
+a       // next audio track (local media files, needs ffmpeg and ffprobe; next track is
         // pre-remuxed in background and extra presses while busy are queued)
 C       // previous subtitle track (shift+c)
 A       // previous audio track (shift+a)
@@ -179,18 +179,22 @@ q       // quit the whole playlist and close the receiver app on the TV
 
 ```
 
-### Embedded MKV tracks
+### Embedded media tracks
 
-For a local MKV file, castnow offers the embedded text subtitles and audio tracks.
-This needs ffmpeg and ffprobe, and doesn't apply with `--tomp4`. Image-based
-subtitles (PGS, VobSub) aren't supported.
+For supported local media files, castnow can offer embedded text subtitles and
+alternate audio tracks. Supported containers: MKV (`.mkv/.mk3d/.mka`),
+MP4/MOV (`.mp4/.m4v/.mov`), WebM (`.webm`), MPEG-TS (`.ts/.m2ts/.mts`), and
+AVI (`.avi`). This needs ffmpeg and ffprobe, and doesn't apply with `--tomp4`.
+Image-based subtitles (PGS, VobSub) aren't supported.
 
 The `Tracks` line in the player shows what is active, for example
 `Subtitles 1/3 eng  |  Audio 1/2 eng`. The audio part appears only if the file has
 more than one audio track. Switching audio can take a while the first time,
 because ffmpeg writes a temporary MP4 for that track.
 
-All subtitle tracks are extracted in a single pass before the file starts playing.
+All subtitle tracks are extracted in a single pass before the file starts
+playing. Castnow starts on the file's native/default audio track and switches
+to a preferred/remuxed track at the current position when ready.
 
 ### YouTube Support
 
@@ -281,4 +285,4 @@ Licensed under the MIT license.
 
 ### playlists
 
-Pass several files or a folder. Folders include `.mp3`, `.mp4`, `.flac` and `.mkv` files in natural order. Each file picks up an `.srt` or `.vtt` file with the same name. `--subtitles` applies only to the first file.
+Pass several files or a folder. Folders include common audio/video files (`.mp3`, `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.ts`, `.m2ts`, `.mts`, `.avi`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.wav`) in natural order. Each file picks up an `.srt` or `.vtt` file with the same name. `--subtitles` applies only to the first file.

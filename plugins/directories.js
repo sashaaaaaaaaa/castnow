@@ -8,8 +8,21 @@ var debug = require('debug')('castnow:directories');
 var acceptedExtensions = {
   '.mp3': true,
   '.mp4': true,
+  '.m4v': true,
+  '.mov': true,
   '.mkv': true,
-  '.flac': true
+  '.mk3d': true,
+  '.mka': true,
+  '.webm': true,
+  '.ts': true,
+  '.m2ts': true,
+  '.mts': true,
+  '.avi': true,
+  '.flac': true,
+  '.aac': true,
+  '.m4a': true,
+  '.ogg': true,
+  '.wav': true
 };
 
 function filter(filePath, dir) {

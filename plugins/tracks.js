@@ -1,4 +1,4 @@
-// Offers the embedded audio and subtitle tracks of a single local MKV file.
+// Offers the embedded audio and subtitle tracks of supported local media files.
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
@@ -10,6 +10,24 @@ var trackMatch = require('../utils/track-match');
 var debug = require('debug')('castnow:tracks');
 
 var internalIpLib = internalIp.default || internalIp;
+
+var SUPPORTED_CONTAINERS = {
+  '.mkv': true,
+  '.mk3d': true,
+  '.mka': true,
+  '.mp4': true,
+  '.m4v': true,
+  '.mov': true,
+  '.webm': true,
+  '.ts': true,
+  '.m2ts': true,
+  '.mts': true,
+  '.avi': true
+};
+
+var isSupportedContainer = function(file) {
+  return !!file && !!SUPPORTED_CONTAINERS[path.extname(file).toLowerCase()];
+};
 
 var served = {}; // URL name -> temporary file
 var switchers = 0;
@@ -246,8 +264,8 @@ var audioUrlItem = function(options, port, urlKey) {
   return { path: 'http://' + ip + ':' + port + '/' + urlKey, type: 'video/mp4' };
 };
 
-// The receiver can't reliably switch audio inside an MKV, so non-native tracks
-// get their own stream-copied MP4 served over HTTP.
+// The receiver can't reliably switch audio inside a container, so non-native tracks
+// get their own stream-copied/remuxed MP4 served over HTTP.
 var audioSwitcher = function(options, file, tracks, originalItem) {
   var files = {};   // track number -> cached MP4 path
   var pending = {}; // track number -> callbacks waiting on an in-progress remux
@@ -456,7 +474,7 @@ var preferredAudioIndex = function(tracks, options) {
 exports.prefetchItem = function(options, nextItem) {
   if ((!options['audio-language'] && !options['audio-track']) || options.tomp4 || !nextItem) return clearLookahead();
   var file = nextItem.media && nextItem.media.metadata && nextItem.media.metadata.filePath;
-  if (!file || !/\.mkv$/i.test(file)) return clearLookahead();
+  if (!isSupportedContainer(file)) return clearLookahead();
   var key = file + '|l=' + String(options['audio-language'] || '') + '|t=' + String(options['audio-track'] || '');
   if (lookahead && lookahead.key === key) return;
   clearLookahead();
@@ -527,12 +545,12 @@ var takePrefetched = function(file, index) {
 // yet, it is remuxed in the background and switched in once available.
 exports.prepare = function(options, item, cb) {
   var file = item.media && item.media.metadata && item.media.metadata.filePath;
-  if (!file || options.tomp4 || !/\.mkv$/i.test(file)) return cb([], null, null);
+  if (!file || options.tomp4 || !isSupportedContainer(file)) return cb([], null, null);
   var originalItem = { path: item.path, type: item.type };
 
   mkv.probe(file, function(err, info) {
     if (err) {
-      console.log('Could not read MKV tracks (are ffmpeg and ffprobe installed?)');
+      console.log('Could not read media tracks (are ffmpeg and ffprobe installed?)');
       debug('probe failed: %o', err);
       return cb([], null, null);
     }

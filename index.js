@@ -144,8 +144,8 @@ if (opts.help) {
     '--localfile-port <port>  Specify the port to be used for serving a local file',
     '--transcode-port <port>  Specify the port to be used for serving a transcoded file',
     '--torrent-port <port>    Specify the port to be used for serving a torrented file',
-    '--tracks-port <port>     Specify the port to be used for serving switched MKV audio tracks',
-    '--temp-dir <path>        Directory for temporary remuxed/transcoded MKV track files',
+    '--tracks-port <port>     Specify the port to be used for serving switched audio tracks',
+    '--temp-dir <path>        Directory for temporary remuxed/transcoded track files',
     '--stdin-port <port>      Specify the port to be used for serving a file read from stdin',
     '--command <key1>,<key2>  Execute key command(s) (where each <key> is one of the keys listed below)',
     '--exit                   Exit when playback begins or --command completes',
@@ -163,10 +163,10 @@ if (opts.help) {
     'left                     Seek backward',
     'right                    Seek forward',
     'd                        Toggle remaining/total time display',
-    'c                        Next subtitle track (MKV)',
-    'a                        Next audio track (MKV)',
-    'shift+c                  Previous subtitle track (MKV)',
-    'shift+a                  Previous audio track (MKV)',
+    'c                        Next subtitle track (embedded text subs)',
+    'a                        Next audio track (local media file)',
+    'shift+c                  Previous subtitle track (embedded text subs)',
+    'shift+a                  Previous audio track (local media file)',
     'g                        Subtitles 0.5 seconds earlier',
     'h                        Subtitles 0.5 seconds later',
     'r                        Reset subtitle timing',
@@ -747,7 +747,7 @@ var ctrl = function(err, p, ctx) {
   var onDesiredAudio = function(audio) {
     var target = audio.desiredIndex;
     if (target === undefined || audio.current() !== target) return false;
-    // A default track with a codec the receiver can't decode in MKV (Vorbis/DTS)
+    // A default track with a codec the receiver can't decode in the container (Vorbis/DTS)
     // only has sound once its remuxed MP4 is loaded.
     return audio.isDirect(target) || lastLoaded.path !== audio.originalPath;
   };

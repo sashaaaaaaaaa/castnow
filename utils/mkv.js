@@ -195,7 +195,7 @@ exports.remux = function(file, audio, output, cb) {
       var vOpt = videoOptions[vi];
       var aOpt = audioOptions[ai];
       var args = ['-v', 'error', '-nostdin', '-ignore_unknown', '-y', '-i', file,
-        '-map', '0:v:0', '-map', '0:' + audio.index, '-map_chapters', '-1', '-dn', '-sn']
+        '-map', '0:v:0?', '-map', '0:' + audio.index, '-map_chapters', '-1', '-dn', '-sn']
         .concat(vOpt.args, aOpt.args, ['-max_muxing_queue_size', '1024', output]);
       child = execFile('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024, timeout: 15 * 60 * 1000, killSignal: 'SIGKILL' }, function(err) {
         var idx = liveChildren.indexOf(child);
