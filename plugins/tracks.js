@@ -9,6 +9,8 @@ var serveMp4 = require('../utils/serve-mp4');
 var trackMatch = require('../utils/track-match');
 var debug = require('debug')('castnow:tracks');
 
+var internalIpLib = internalIp.default || internalIp;
+
 var served = {}; // URL name -> temporary file
 var switchers = 0;
 var run = Date.now().toString(36); // keeps addresses unique across runs
@@ -240,7 +242,7 @@ var clearLookahead = function() {
 };
 
 var audioUrlItem = function(options, port, urlKey) {
-  var ip = options.myip || internalIp.v4.sync();
+  var ip = options.myip || (internalIpLib.internalIpV4Sync && internalIpLib.internalIpV4Sync()) || (internalIpLib.v4 && internalIpLib.v4.sync && internalIpLib.v4.sync());
   return { path: 'http://' + ip + ':' + port + '/' + urlKey, type: 'video/mp4' };
 };
 

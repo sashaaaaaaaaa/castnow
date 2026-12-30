@@ -5,12 +5,15 @@ var Transcoder = require('stream-transcoder');
 var grabOpts = require('../utils/grab-opts');
 var debug = require('debug')('castnow:transcode');
 
+var internalIpLib = internalIp.default || internalIp;
+var gotClient = got.default || got;
+
 var transcode = function(ctx, next) {
   if (ctx.mode !== 'launch' || !ctx.options.tomp4) return next();
   if (ctx.options.playlist.length > 1) return next();
   var orgPath = ctx.options.playlist[0].path;
   var port = ctx.options['transcode-port'] || 4103;
-  var ip = ctx.options.myip || internalIp.v4.sync();
+  var ip = ctx.options.myip || (internalIpLib.internalIpV4Sync && internalIpLib.internalIpV4Sync()) || (internalIpLib.v4 && internalIpLib.v4.sync && internalIpLib.v4.sync());
   ctx.options.playlist[0] = {
     path: 'http://' + ip + ':' + port,
     type: 'video/mp4'
@@ -23,7 +26,7 @@ var transcode = function(ctx, next) {
     res.writeHead(200, {
       'Access-Control-Allow-Origin': '*'
     });
-    var s = got(orgPath);
+    var s = gotClient.stream ? gotClient.stream(orgPath) : gotClient(orgPath);
     s.on('error', function(err) {
       debug('got error: %o', err);
     });

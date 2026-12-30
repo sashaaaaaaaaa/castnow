@@ -9,9 +9,8 @@ var trackMatch = require('../utils/track-match');
 
 var srtToVtt = function(options, cb) {
   var source = options.subtitles;
-  var handler = fs.existsSync(source) ? fs.readFile : got;
   var encoder = options['bypass-srt-encoding'] ? srt2vtt.raw : srt2vtt;
-  handler(source, function(err, content) {
+  var handleContent = function(err, content) {
     if (err) return cb(err);
     if (!isSrt(source)) return cb(null, content);
     encoder(content, function(err, data) {
@@ -19,7 +18,12 @@ var srtToVtt = function(options, cb) {
       debug('converted srt to vtt: %s', source);
       cb(null, data);
     });
-  });
+  };
+
+  if (fs.existsSync(source)) return fs.readFile(source, handleContent);
+  Promise.resolve(gotClient(source, { responseType: 'text' })).then(function(res) {
+    handleContent(null, res && typeof res.body === 'string' ? res.body : String(res || ''));
+  }).catch(function(err) { handleContent(err); });
 };
 
 var findSubtitles = function(videoPath) {

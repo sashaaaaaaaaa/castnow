@@ -74,6 +74,7 @@ var mouseSeek = require('./utils/mouse-seek');
 var debug = require('debug')('castnow');
 var debouncedSeeker = require('debounced-seeker');
 var mime = require('mime');
+var mimeLib = mime.default || mime;
 var noop = function() {};
 
 // plugins
@@ -1031,8 +1032,8 @@ player.use(function(ctx, next) {
     ctx.options.playlist.map(function(item){
       if (!item.type) {
         // These will be URLs (the MIME type for files is filled in by the localfile plugin).
-        var mimeType = mime.lookup(item.path);
-        var type = mimeType.split('/')[0];
+        var mimeType = (mimeLib.getType ? mimeLib.getType(item.path) : (mimeLib.lookup ? mimeLib.lookup(item.path) : '')) || '';
+        var type = mimeType ? mimeType.split('/')[0] : '';
         if (type === 'audio' || type === 'video') item.type = mimeType;
       }
     });

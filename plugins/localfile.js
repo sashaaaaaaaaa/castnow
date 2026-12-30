@@ -5,7 +5,10 @@ var path = require('path');
 var serveMp4 = require('../utils/serve-mp4');
 var debug = require('debug')('castnow:localfile');
 var fs = require('fs');
-var mime = require('mime')
+var mime = require('mime');
+
+var internalIpLib = internalIp.default || internalIp;
+var mimeLib = mime.default || mime;
 
 var isFile = function(item) {
   return fs.existsSync(item.path) && fs.statSync(item.path).isFile();
@@ -24,12 +27,12 @@ var localfile = function(ctx, next) {
 
   var route = router();
   var list = ctx.options.playlist.slice(0);
-  var ip = (ctx.options.myip || internalIp.v4.sync());
+  var ip = (ctx.options.myip || (internalIpLib.internalIpV4Sync && internalIpLib.internalIpV4Sync()) || (internalIpLib.v4 && internalIpLib.v4.sync && internalIpLib.v4.sync()));
   var port = ctx.options['localfile-port'] || 4100;
 
   ctx.options.playlist = list.map(function(item, idx) {
     if (!isFile(item)) return item;
-    var mimeType = mime.lookup(item.path);
+    var mimeType = (mimeLib.getType ? mimeLib.getType(item.path) : (mimeLib.lookup ? mimeLib.lookup(item.path) : null));
     var type = mimeType.split('/')[0];
     if (type !== 'audio' && type !== 'video') mimeType = 'video/mp4';
     return {

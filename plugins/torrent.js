@@ -4,6 +4,8 @@ var internalIp = require('internal-ip');
 var grabOpts = require('../utils/grab-opts');
 var debug = require('debug')('castnow:torrent');
 
+var internalIpLib = internalIp.default || internalIp;
+
 var torrent = function(ctx, next) {
   if (ctx.mode !== 'launch') return next();
   if (ctx.options.playlist.length > 1) return next();
@@ -22,7 +24,7 @@ var torrent = function(ctx, next) {
     }
     if (!ctx.options['peerflix-port']) ctx.options['peerflix-port'] = port;
     var engine = peerflix(torrent, grabOpts(ctx.options, 'peerflix-'));
-    var ip = ctx.options.myip || internalIp.v4.sync();
+    var ip = ctx.options.myip || (internalIpLib.internalIpV4Sync && internalIpLib.internalIpV4Sync()) || (internalIpLib.v4 && internalIpLib.v4.sync && internalIpLib.v4.sync());
     engine.server.once('listening', function() {
       debug('started webserver on address %s using port %s', ip, engine.server.address().port);
       ctx.options.playlist[0] = {
