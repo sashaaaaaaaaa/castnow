@@ -6,6 +6,7 @@ var http = require('http');
 var internalIp = require('internal-ip');
 var mkv = require('../utils/mkv');
 var serveMp4 = require('../utils/serve-mp4');
+var trackMatch = require('../utils/track-match');
 var debug = require('debug')('castnow:tracks');
 
 var served = {}; // URL name -> temporary file
@@ -255,7 +256,7 @@ var audioSwitcher = function(options, file, tracks, originalItem) {
   }
   // Track that the unmodified MKV plays by default on the receiver.
   var nativeIndex = current;
-  var preferredIndex = preferredAudioIndex(tracks, options['audio-language']);
+  var preferredIndex = preferredAudioIndex(tracks, options);
   var desiredIndex = preferredIndex !== -1 ? preferredIndex : nativeIndex;
 
   var id = run + '-' + (++switchers);
@@ -441,36 +442,27 @@ var audioSwitcher = function(options, file, tracks, originalItem) {
   return switcher;
 };
 
-var preferredAudioIndex = function(tracks, option) {
-  if (!option) return -1;
-  var values = Array.isArray(option) ? option.join(',') : String(option);
-  var wanted = values.split(/[\s,]+/).map(function(s) {
-    return s.trim().toLowerCase();
-  }).filter(Boolean);
-  if (!wanted.length) return -1;
-  for (var w = 0; w < wanted.length; w++) {
-    for (var i = 0; i < tracks.length; i++) {
-      var lang = String(tracks[i].language || '').trim().toLowerCase();
-      if (lang && lang === wanted[w]) return i;
-    }
-  }
-  return -1;
+var preferredAudioIndex = function(tracks, options) {
+  return trackMatch.findPreferredIndex(tracks, {
+    language: options['audio-language'],
+    track: options['audio-track']
+  });
 };
 
 // Pre-remux the preferred audio of the next playlist item in the background so
 // pressing `n` (or an episode ending) starts on the right language right away.
 exports.prefetchItem = function(options, nextItem) {
-  if (!options['audio-language'] || options.tomp4 || !nextItem) return clearLookahead();
+  if ((!options['audio-language'] && !options['audio-track']) || options.tomp4 || !nextItem) return clearLookahead();
   var file = nextItem.media && nextItem.media.metadata && nextItem.media.metadata.filePath;
   if (!file || !/\.mkv$/i.test(file)) return clearLookahead();
-  var key = file + '|' + String(options['audio-language']);
+  var key = file + '|l=' + String(options['audio-language'] || '') + '|t=' + String(options['audio-track'] || '');
   if (lookahead && lookahead.key === key) return;
   clearLookahead();
   var token = lookaheadToken;
 
   mkv.probe(file, function(err, info) {
     if (token !== lookaheadToken || err || !info.audio || info.audio.length < 2) return;
-    var prefIndex = preferredAudioIndex(info.audio, options['audio-language']);
+    var prefIndex = preferredAudioIndex(info.audio, options);
     var nativeIndex = 0;
     for (var i = 0; i < info.audio.length; i++) {
       if (info.audio[i].isDefault) { nativeIndex = i; break; }

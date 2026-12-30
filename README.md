@@ -69,23 +69,36 @@ the MDNS scan.
 * `--subtitles <path/URL>` This can be a path or URL to a vtt or srt file that
 contains subtitles.
 
-* `--subtitle-language en,eng` Preferred embedded subtitle languages, in priority
-order (comma-separated). Applies when no explicit/sidecar subtitle is selected.
-If no preferred language matches, castnow falls back to the MKV default subtitle
-track (or the first embedded track).
+* `--subtitle-language <value>` Preferred embedded subtitle tracks, in priority
+order (comma-separated). Values can be language tags/aliases (`en`, `eng`,
+`jpn`, `ja`, `pt-br` style aliases like `pt`/`por`), track titles/names (word or
+regex, e.g. `english`, `forced`, `jap.*`), explicit regex (`/director/i`), or a
+1-based track index (`2`, `#2`, `track:2`). Matching tries language tag/alias
+first, then title/name. Applies when no explicit/sidecar subtitle is selected.
+If nothing matches, castnow falls back to the MKV default subtitle track (or the
+first embedded track).
 
-* `--audio-language en,eng` Preferred embedded audio track languages, in priority
-order (comma-separated, e.g. `jpn` or `en,eng`). Falls back to the MKV default
-audio track when no language matches. Audio the Chromecast plays natively in MP4
-(AAC, AC-3, E-AC-3/DD+, MP3) is stream-copied without re-encoding, preserving
-5.1/Atmos sound; other codecs (Vorbis, DTS, etc.) are transcoded automatically.
-Playback starts right away instead of waiting for ffmpeg: if the preferred track
-is not the native default, castnow prepares its MP4 in the background and
-switches to it at the current position as soon as it is ready (unless you switch
-audio manually meanwhile). While an episode plays, castnow also pre-remuxes the
-preferred audio of the next playlist item in the background, so later items
-start directly on the preferred track. Temporary MP4s are stored on a drive with
-enough free space and cleaned up on exit. Can also be set in `.castnowrc`.
+* `--subtitle-track <n>` Preferred subtitle track by 1-based index (same as
+passing a numeric value in `--subtitle-language`).
+
+* `--audio-language <value>` Preferred embedded audio tracks, in priority order
+(comma-separated, e.g. `jpn`, `en,eng`, `ja`, `/commentary/`, `2`). Values can
+be language tags/aliases, track titles/names (word/regex), explicit regex, or a
+1-based track index. Matching tries language tag/alias first, then title/name.
+Falls back to the MKV default audio track when nothing matches. Audio the
+Chromecast plays natively in MP4 (AAC, AC-3, E-AC-3/DD+, MP3) is stream-copied
+without re-encoding, preserving 5.1/Atmos sound; other codecs (Vorbis, DTS,
+etc.) are transcoded automatically. Playback starts right away instead of
+waiting for ffmpeg: if the preferred track is not the native default, castnow
+prepares its MP4 in the background and switches to it at the current position as
+soon as it is ready (unless you switch audio manually meanwhile). While an
+episode plays, castnow also pre-remuxes the preferred audio of the next playlist
+item in the background, so later items start directly on the preferred track.
+Temporary MP4s are stored on a drive with enough free space and cleaned up on
+exit. Can also be set in `.castnowrc`.
+
+* `--audio-track <n>` Preferred audio track by 1-based index (same as passing a
+numeric value in `--audio-language`).
 
 * `--tracks-port 4105` Port used to serve the files created for switching audio tracks.
 

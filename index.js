@@ -94,7 +94,7 @@ try {
 
 var optConfig = {
   boolean: "tomp4 quiet bypass-srt-encoding loop shuffle recursive exit help".split(/\s+/),
-  string: "device address subtitles subtitle-language audio-language subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port temp-dir command".split(/\s+/)
+  string: "device address subtitles subtitle-language subtitle-track audio-language audio-track subtitle-scale subtitle-color subtitle-offset subtitle-port myip type seek volume-step localfile-port transcode-port torrent-port stdin-port tracks-port temp-dir command".split(/\s+/)
 }
 var args = rcOpts.concat(process.argv.slice(2));
 // minimist reads a negative value as a separate flag, so join it to its option.
@@ -121,8 +121,10 @@ if (opts.help) {
     '--device <name>          The name of the Chromecast device that should be used',
     '--address <ip>           The IP address or hostname of your Chromecast device',
     '--subtitles <path/url>   Path or URL to an SRT or VTT file (first file of a playlist)',
-    '--subtitle-language <l>  Preferred subtitle languages, comma-separated (e.g. en,eng)',
-    '--audio-language <l>     Preferred audio track languages, comma-separated (e.g. en,eng)',
+    '--subtitle-language <l>  Preferred subtitle language(s): tags/aliases (en,eng,jpn), title words, /regex/, or 1-based index (e.g. en,2,/director/)',
+    '--subtitle-track <n>     Preferred subtitle track by 1-based index (alias for numeric --subtitle-language value)',
+    '--audio-language <l>     Preferred audio language(s): tags/aliases (en,eng,jpn), title words, /regex/, or 1-based index (e.g. jpn,en,/commentary/)',
+    '--audio-track <n>        Preferred audio track by 1-based index (alias for numeric --audio-language value)',
     '--subtitle-scale <scale> Subtitle font scale',
     '--subtitle-color <color> Subtitle font RGBA color',
     '--subtitle-offset <seconds> Shift subtitle timing (positive = later, negative = earlier)',

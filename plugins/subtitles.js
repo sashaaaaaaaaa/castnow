@@ -5,6 +5,7 @@ var srt2vtt = require('srt2vtt');
 var internalIp = require('internal-ip');
 var debug = require('debug')('castnow:subtitles');
 var got = require('got');
+var trackMatch = require('../utils/track-match');
 
 var srtToVtt = function(options, cb) {
   var source = options.subtitles;
@@ -117,20 +118,12 @@ var serve = function(options) {
   return address;
 };
 
-var preferredSubtitleId = function(found, option) {
-  if (!option) return null;
-  var values = Array.isArray(option) ? option.join(',') : String(option);
-  var wanted = values.split(/[\s,]+/).map(function(s) {
-    return s.trim().toLowerCase();
-  }).filter(Boolean);
-  if (!wanted.length) return null;
-  for (var w = 0; w < wanted.length; w++) {
-    for (var i = 0; i < found.length; i++) {
-      var lang = String(found[i].language || '').trim().toLowerCase();
-      if (lang && lang === wanted[w]) return i + 1;
-    }
-  }
-  return null;
+var preferredSubtitleId = function(found, options) {
+  var idx = trackMatch.findPreferredIndex(found, {
+    language: options['subtitle-language'],
+    track: options['subtitle-track']
+  });
+  return idx === -1 ? null : idx + 1;
 };
 
 // Adds text tracks to `item`. `external` is a subtitle file or URL given for it;
@@ -164,7 +157,7 @@ var prepare = function(options, item, external, embedded, cb) {
     if (active) {
       item.activeTrackIds = [1];
     } else if (found.length) {
-      var preferred = preferredSubtitleId(found, options['subtitle-language']);
+      var preferred = preferredSubtitleId(found, options);
       var defaultId = 1;
       for (var i = 0; i < found.length; i++) {
         if (found[i].isDefault) {
