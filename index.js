@@ -576,7 +576,10 @@ var ctrl = function(err, p, ctx) {
     var media = ctx.options.media;
     var subtitles = (media && media.tracks) || currentMedia().tracks;
     if (subtitles && subtitles.length) {
-      parts.push('Subtitles ' + (subtitles[subtitleId - 1] ? trackName(subtitleId - 1, subtitles) : 'off'));
+      var subLabel = 'Subtitles ' + (subtitles[subtitleId - 1] ? trackName(subtitleId - 1, subtitles) : 'off');
+      var subOffset = ctx.options.getSubtitleOffset ? ctx.options.getSubtitleOffset() : 0;
+      if (subOffset) subLabel += ' (' + (subOffset > 0 ? '+' : '') + subOffset.toFixed(1) + 's)';
+      parts.push(subLabel);
     }
     var audio = ctx.options.audioSwitcher;
     if (audio) parts.push('Audio ' + (audioNote || trackName(audio.current(), audio.tracks)));
@@ -780,6 +783,8 @@ var ctrl = function(err, p, ctx) {
   var adjustSubtitles = function(delta) {
     if (!ctx.options.adjustSubtitleOffset) return;
     var offset = ctx.options.adjustSubtitleOffset(delta);
+    if (Object.is(offset, -0)) offset = 0;
+    updateTrackLine();
     // Chromecast does not expose a dedicated in-place track URL update. Toggling
     // the text track forces the receiver to request the updated, no-cache VTT.
     if (!currentMedia().tracks) return;
