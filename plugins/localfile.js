@@ -47,7 +47,7 @@ var localfile = function(ctx, next) {
     };
   });
 
-  route.all('/{idx}', function(req, res) {
+  route.all('/:idx', function(req, res) {
     if (!list[req.params.idx]) {
       res.statusCode = '404';
       return res.end('page not found');
