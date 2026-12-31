@@ -32,7 +32,7 @@ var localfile = function(ctx, next) {
 
   ctx.options.playlist = list.map(function(item, idx) {
     if (!isFile(item)) return item;
-    var mimeType = (mimeLib.getType ? mimeLib.getType(item.path) : (mimeLib.lookup ? mimeLib.lookup(item.path) : null));
+    var mimeType = (mimeLib.getType ? mimeLib.getType(item.path) : (mimeLib.lookup ? mimeLib.lookup(item.path) : null)) || 'application/octet-stream';
     var type = mimeType.split('/')[0];
     if (type !== 'audio' && type !== 'video') mimeType = 'video/mp4';
     return {

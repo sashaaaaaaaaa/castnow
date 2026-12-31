@@ -2,6 +2,8 @@ var fs = require('fs');
 var rangeParser = require('range-parser');
 var mime = require('mime');
 
+var mimeLib = mime.default || mime;
+
 module.exports = function(req, res, filePath) {
   var stat;
   try {
@@ -12,7 +14,7 @@ module.exports = function(req, res, filePath) {
   }
   var total = stat.size;
   var range = req.headers.range;
-  var type = mime.lookup(filePath) || 'application/octet-stream';
+  var type = (mimeLib.getType ? mimeLib.getType(filePath) : (mimeLib.lookup ? mimeLib.lookup(filePath) : null)) || 'application/octet-stream';
 
   res.setHeader('Content-Type', type);
   res.setHeader('Accept-Ranges', 'bytes');
