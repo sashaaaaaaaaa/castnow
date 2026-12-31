@@ -10,12 +10,16 @@ var TEXT_CODECS = ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'];
 var describe = function(stream, number) {
   var tags = stream.tags || {};
   var language = tags.language || 'und';
+  var disposition = stream.disposition || {};
   return {
     index: stream.index,
     codec: stream.codec_name,
     language: language,
+    title: tags.title || '',
     name: tags.title || (language !== 'und' ? language : 'Track ' + number),
-    isDefault: !!(stream.disposition && stream.disposition.default)
+    isDefault: !!disposition.default,
+    isForced: !!disposition.forced,
+    isHearingImpaired: !!disposition.hearing_impaired
   };
 };
 

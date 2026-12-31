@@ -136,10 +136,18 @@ var compileMatcher = function(token) {
 };
 
 var normalizeTrack = function(track) {
+  var title = String((track && (track.title || track.name)) || '').trim();
+  var name = String((track && track.name) || '').trim();
+  var hay = (title + ' ' + name).toLowerCase();
   return {
     lang: String((track && track.language) || '').trim().toLowerCase(),
-    name: String((track && track.name) || '').trim(),
-    title: String((track && (track.title || track.name)) || '').trim()
+    name: name,
+    title: title,
+    hay: hay,
+    isDefault: !!(track && track.isDefault),
+    isForced: !!(track && track.isForced),
+    isHearingImpaired: !!(track && track.isHearingImpaired),
+    isSDH: !!(track && (track.isHearingImpaired || /\b(sdh|cc|closed captions?|hearing[ _-]?impaired|hard[ _-]?of[ _-]?hearing)\b/i.test(hay)))
   };
 };
 
@@ -149,6 +157,53 @@ var langMatchesAlias = function(trackLang, matcher) {
   var trackCanon = canonicalLang(trackLang);
   if (matcher.canon && trackCanon && trackCanon === matcher.canon) return true;
   return matcher.aliases.indexOf(trackLang) !== -1;
+};
+
+var tokenWantsForced = function(matcher) {
+  return /\b(forced|signs?|songs?)\b/i.test(matcher.raw || '');
+};
+var tokenWantsSDH = function(matcher) {
+  return /\b(sdh|cc|closed captions?|hearing[ _-]?impaired|hi)\b/i.test(matcher.raw || '');
+};
+var isAttrToken = function(matcher) {
+  return matcher && matcher.type === 'lang' && !aliasLookup[matcher.lower] && (tokenWantsForced(matcher) || tokenWantsSDH(matcher));
+};
+
+var textMatches = function(t, matcher) {
+  if (!matcher || !matcher.titleRegex) return false;
+  return (t.name && matcher.titleRegex.test(t.name)) || (t.title && matcher.titleRegex.test(t.title)) || (t.hay && matcher.titleRegex.test(t.hay));
+};
+
+var trackMatchesToken = function(t, matcher) {
+  if (!matcher) return false;
+  if (matcher.type === 'regex') {
+    return (t.name && matcher.regex.test(t.name)) || (t.title && matcher.regex.test(t.title)) || (t.lang && matcher.regex.test(t.lang)) || (t.hay && matcher.regex.test(t.hay));
+  }
+  if (matcher.type !== 'lang') return false;
+  if (aliasLookup[matcher.lower] || LANG_ALIASES[matcher.canon]) {
+    if (langMatchesAlias(t.lang, matcher)) return true;
+  }
+  // Attribute/plain-word fallback (SDH, forced, commentary etc.)
+  return textMatches(t, matcher);
+};
+
+var scoreMatch = function(t, langMatcher, attrMatcher) {
+  var score = 0;
+  if (langMatcher) score += 100;
+  if (attrMatcher) {
+    score += 20;
+    if (tokenWantsForced(attrMatcher)) score += t.isForced ? 10 : -10;
+    if (tokenWantsSDH(attrMatcher)) score += t.isSDH ? 10 : -10;
+  } else if (langMatcher) {
+    // For plain language preference (e.g. "eng"), prefer normal subs over SDH/forced.
+    var titledSdh = /\b(sdh|cc|closed captions?|hearing[ _-]?impaired|hard[ _-]?of[ _-]?hearing)\b/i.test(t.title || t.name || '');
+    if (!titledSdh) score += 8;
+    if (!t.isForced) score += 4;
+    if (!t.isHearingImpaired) score += 2;
+    if (!t.isSDH) score += 1;
+  }
+  if (t.isDefault) score += 1;
+  return score;
 };
 
 exports.findPreferredIndex = function(tracks, options) {
@@ -163,8 +218,6 @@ exports.findPreferredIndex = function(tracks, options) {
 
   var normalized = (tracks || []).map(normalizeTrack);
 
-  // Evaluate in user priority order. For language words, prefer tag/alias match
-  // before title fallback for that same token.
   for (var m = 0; m < matchers.length; m++) {
     var matcher = matchers[m];
 
@@ -174,27 +227,32 @@ exports.findPreferredIndex = function(tracks, options) {
       continue;
     }
 
-    // Explicit regex: matches title/name (and language tag).
+    // Explicit regex: match in user priority order.
     if (matcher.type === 'regex') {
       for (var r = 0; r < normalized.length; r++) {
-        var rt = normalized[r];
-        if ((rt.name && matcher.regex.test(rt.name)) || (rt.title && matcher.regex.test(rt.title)) || (rt.lang && matcher.regex.test(rt.lang))) {
-          return r;
-        }
+        if (trackMatchesToken(normalized[r], matcher)) return r;
       }
       continue;
     }
 
-    // Language token: tag/alias match first.
-    for (var i = 0; i < normalized.length; i++) {
-      if (langMatchesAlias(normalized[i].lang, matcher)) return i;
-    }
-    // Then title/name fallback.
-    if (matcher.titleRegex) {
+
+    // Language token: prefer normal language match (non-SDH/non-forced) before SDH variants.
+    if (matcher.type === 'lang' && (aliasLookup[matcher.lower] || LANG_ALIASES[matcher.canon])) {
+      var bestLang = -1;
+      var bestLangScore = -Infinity;
       for (var j = 0; j < normalized.length; j++) {
-        var t = normalized[j];
-        if ((t.name && matcher.titleRegex.test(t.name)) || (t.title && matcher.titleRegex.test(t.title))) return j;
+        var tt = normalized[j];
+        if (!langMatchesAlias(tt.lang, matcher)) continue;
+        var sc2 = scoreMatch(tt, matcher, null);
+        if (sc2 > bestLangScore) { bestLangScore = sc2; bestLang = j; }
       }
+      if (bestLang !== -1) return bestLang;
+      continue;
+    }
+
+    // Attribute / plain-word token (e.g. "SDH", "forced", "commentary").
+    for (var k = 0; k < normalized.length; k++) {
+      if (trackMatchesToken(normalized[k], matcher)) return k;
     }
   }
 

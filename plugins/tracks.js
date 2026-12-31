@@ -590,9 +590,12 @@ exports.prepare = function(options, item, cb) {
         if (results[i] === null) return;
         found.push({
           name: track.name,
+          title: track.title || '',
           language: track.language,
           data: results[i],
-          isDefault: !!track.isDefault
+          isDefault: !!track.isDefault,
+          isForced: !!track.isForced,
+          isHearingImpaired: !!track.isHearingImpaired
         });
       });
       cb(found, switcher, readyPreferred);
