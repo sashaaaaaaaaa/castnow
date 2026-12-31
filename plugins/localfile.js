@@ -56,7 +56,13 @@ var localfile = function(ctx, next) {
     serveMp4(req, res, list[req.params.idx].path);
   });
 
-  http.createServer(route).listen(port);
+  http.createServer(function(req, res) {
+    route(req, res, function(err) {
+      if (res.headersSent) return;
+      res.statusCode = err ? (err.status || err.statusCode || 500) : 404;
+      res.end(err ? (err.message || 'Server Error') : 'Not Found');
+    });
+  }).listen(port);
   debug('started webserver on address %s using port %s', ip, port);
   next();
 
