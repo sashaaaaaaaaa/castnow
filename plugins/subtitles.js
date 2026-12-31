@@ -7,6 +7,9 @@ var debug = require('debug')('castnow:subtitles');
 var got = require('got');
 var trackMatch = require('../utils/track-match');
 
+var gotClient = got.default || got;
+var internalIpLib = internalIp.default || internalIp;
+
 var srtToVtt = function(options, cb) {
   var source = options.subtitles;
   var encoder = options['bypass-srt-encoding'] ? srt2vtt.raw : srt2vtt;
@@ -90,7 +93,7 @@ var address = null;
 var serve = function(options) {
   if (address) return address;
   var port = options['subtitle-port'] || 4101;
-  var ip = options.myip || internalIp.v4.sync();
+  var ip = options.myip || (internalIpLib && internalIpLib.internalIpV4Sync && internalIpLib.internalIpV4Sync()) || (internalIpLib && internalIpLib.v4 && internalIpLib.v4.sync && internalIpLib.v4.sync()) || (ip && ip.v4 && ip.v4.sync && ip.v4.sync());
   address = 'http://' + ip + ':' + port;
 
   http.createServer(function(req, res) {
